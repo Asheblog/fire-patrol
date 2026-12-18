@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+**/node_modules
+**/dist
+.turbo
+*.log
+storage
+apps/api/storage
+apps/api/public
+.env
+.env.*
+coverage

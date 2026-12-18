@@ -1,0 +1,525 @@
+// FirePatrol v2 — PostgreSQL 16 Prisma Schema
+// 全新重构：原生 ENUM + JSONB + pg_trgm 模糊检索 + 多厂区隔离 + 品牌白标 + 巡检计划 + 国标模板
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "linux-musl-arm64-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleCode {
+  SUPER_ADMIN
+  FACTORY_ADMIN
+  INSPECTOR
+  RECTIFIER
+  AUDITOR
+}
+
+enum EquipmentStatus {
+  NORMAL
+  ABNORMAL
+  NEAR_EXPIRY
+  EXPIRED
+  SCRAPPED
+}
+
+enum InspectionResult {
+  NORMAL
+  ABNORMAL
+}
+
+enum InspectionTaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  OVERDUE
+  SKIPPED
+}
+
+enum InspectionSource {
+  MINIPROGRAM
+  H5
+  WEB_MANUAL
+}
+
+enum IssueStatus {
+  PENDING
+  IN_PROGRESS
+  PENDING_AUDIT
+  CLOSED
+  REJECTED
+}
+
+enum IssueSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum IssueSource {
+  MINIPROGRAM
+  H5
+  WEB_MANUAL
+  PUBLIC_REPORT
+}
+
+enum ChecklistInputType {
+  PASS_FAIL
+  NUMBER
+}
+
+enum OAuthProvider {
+  WECHAT_MP
+  WECOM
+  DINGTALK
+  FEISHU
+}
+
+enum AuditLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+}
+
+model Tenant {
+  id        Int             @id @default(autoincrement())
+  slug      String          @unique
+  name      String
+  isActive  Boolean         @default(true) @map("is_active")
+  createdAt DateTime        @default(now()) @map("created_at")
+  updatedAt DateTime        @updatedAt @map("updated_at")
+  branding  TenantBranding?
+  factories Factory[]
+
+  @@map("tenants")
+}
+
+model TenantBranding {
+  id                     Int      @id @default(autoincrement())
+  tenantId               Int      @unique @map("tenant_id")
+  brandName              String   @default("FirePatrol") @map("brand_name")
+  brandSubtitle          String   @default("消防巡检中枢") @map("brand_subtitle")
+  brandShortName         String   @default("示例科技") @map("brand_short_name")
+  customDomain           String?  @map("custom_domain")
+  copyrightText          String   @default("© FirePatrol 消防安全管理平台") @map("copyright_text")
+  logoDarkUrl            String?  @map("logo_dark_url")
+  logoLightUrl           String?  @map("logo_light_url")
+  faviconUrl             String?  @map("favicon_url")
+  primaryColor           String   @default("#2563EB") @map("primary_color")
+  sealImageUrl           String?  @map("seal_image_url")
+  labelFooterText        String   @default("微信扫码直达小程序点检 · 浏览器扫码打开 H5 点检") @map("label_footer_text")
+  showCompanyLogoOnLabel Boolean  @default(true) @map("show_company_logo_on_label")
+  enablePdfCoverSeal     Boolean  @default(true) @map("enable_pdf_cover_seal")
+  hidePoweredBy          Boolean  @default(false) @map("hide_powered_by")
+  enableLoginHeroBanner  Boolean  @default(false) @map("enable_login_hero_banner")
+  supportHotline         String?  @map("support_hotline")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("tenant_branding")
+}
+
+model Factory {
+  id          Int       @id @default(autoincrement())
+  tenantId    Int       @default(1) @map("tenant_id")
+  code        String    @unique
+  name        String
+  address     String?
+  contactName String?   @map("contact_name")
+  contactPhone String?  @map("contact_phone")
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  tenant       Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  users        UserFactory[]
+  locations    Location[]
+  equipments   Equipment[]
+  plans        InspectionPlan[]
+  auditLogs    AuditLog[]
+
+  @@index([tenantId, isActive])
+  @@map("factories")
+}
+
+model Location {
+  id           Int       @id @default(autoincrement())
+  factoryId    Int       @map("factory_id")
+  parentId     Int?      @map("parent_id")
+  name         String
+  code         String
+  level        String    @default("AREA") // SITE|BUILDING|FLOOR|AREA|POINT
+  floorplanX   Float?    @map("floorplan_x")
+  floorplanY   Float?    @map("floorplan_y")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  factory    Factory     @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+  parent     Location?   @relation("LocationTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children   Location[]  @relation("LocationTree")
+  equipments Equipment[]
+
+  @@unique([factoryId, code])
+  @@index([factoryId, parentId])
+  @@map("locations")
+}
+
+model User {
+  id                 Int       @id @default(autoincrement())
+  tenantId           Int       @default(1) @map("tenant_id")
+  username           String    @unique
+  passwordHash       String    @map("password_hash")
+  fullName           String    @map("full_name")
+  phone              String?
+  primaryRole        RoleCode  @default(INSPECTOR) @map("primary_role")
+  defaultFactoryId   Int?      @map("default_factory_id")
+  isActive           Boolean   @default(true) @map("is_active")
+  lastLoginAt        DateTime? @map("last_login_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  factoryAssignments UserFactory[]
+  oauthBindings      UserOAuthBinding[]
+  userRoles          UserRole[]
+  inspectionLogs     InspectionLog[]
+  reportedIssues     Issue[]           @relation("IssueReporter")
+  handledIssues      Issue[]           @relation("IssueHandler")
+  auditedIssues      Issue[]           @relation("IssueAuditor")
+  assignedTasks      InspectionTask[]  @relation("TaskAssignee")
+  auditLogs          AuditLog[]
+  notificationLogs   NotificationLog[]
+
+  @@index([tenantId, primaryRole, isActive])
+  @@map("users")
+}
+
+model UserFactory {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  factoryId Int      @map("factory_id")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  factory Factory @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, factoryId])
+  @@index([factoryId, userId])
+  @@map("user_factories")
+}
+
+model UserOAuthBinding {
+  id        Int           @id @default(autoincrement())
+  userId    Int           @map("user_id")
+  provider  OAuthProvider @default(WECHAT_MP)
+  openid    String
+  unionid   String?
+  phone     String?
+  boundAt   DateTime      @default(now()) @map("bound_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, openid])
+  @@index([userId, provider])
+  @@map("user_oauth_bindings")
+}
+
+model Permission {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique
+  name        String
+  module      String
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  rolePermissions RolePermission[]
+
+  @@index([module])
+  @@map("permissions")
+}
+
+model Role {
+  id          Int       @id @default(autoincrement())
+  code        RoleCode  @unique
+  name        String
+  description String?
+  level       Int       @default(1)
+  isSystem    Boolean   @default(true) @map("is_system")
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@map("roles")
+}
+
+model RolePermission {
+  id           Int @id @default(autoincrement())
+  roleId       Int @map("role_id")
+  permissionId Int @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  roleId    Int      @map("role_id")
+  grantedAt DateTime @default(now()) @map("granted_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@index([userId])
+  @@map("user_roles")
+}
+
+model EquipmentType {
+  id                 Int      @id @default(autoincrement())
+  code               String   @unique
+  name               String   @unique
+  category           String   @default("灭火器")
+  defaultShelfLifeYears Int   @default(10) @map("default_shelf_life_years")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  equipments         Equipment[]
+  checklistTemplates ChecklistTemplate[]
+
+  @@map("equipment_types")
+}
+
+model ChecklistTemplate {
+  id        Int                 @id @default(autoincrement())
+  typeId    Int                 @map("type_id")
+  itemName  String              @map("item_name")
+  inputType ChecklistInputType  @default(PASS_FAIL) @map("input_type")
+  unit      String?
+  minValue  Float?              @map("min_value")
+  maxValue  Float?              @map("max_value")
+  sortOrder Int                 @map("sort_order")
+  isActive  Boolean             @default(true) @map("is_active")
+
+  equipmentType EquipmentType @relation(fields: [typeId], references: [id], onDelete: Cascade)
+
+  @@unique([typeId, sortOrder])
+  @@index([typeId, isActive])
+  @@map("checklist_templates")
+}
+
+model Equipment {
+  id                 Int             @id @default(autoincrement())
+  code               String          @unique
+  qrToken            String          @unique @map("qr_token")
+  nfcUid             String?         @unique @map("nfc_uid")
+  name               String
+  typeId             Int             @map("type_id")
+  factoryId          Int             @map("factory_id")
+  locationId         Int?            @map("location_id")
+  locationText       String          @map("location_text")
+  specifications     String?
+  productionDate     DateTime        @map("production_date")
+  expiryDate         DateTime        @map("expiry_date")
+  nextHydrotestDate  DateTime?       @map("next_hydrotest_date")
+  status             EquipmentStatus @default(NORMAL)
+  lastInspectedAt    DateTime?       @map("last_inspected_at")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+
+  equipmentType  EquipmentType   @relation(fields: [typeId], references: [id])
+  factory        Factory         @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+  location       Location?       @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  inspectionLogs InspectionLog[]
+  issues         Issue[]
+  tasks          InspectionTask[]
+
+  @@index([factoryId, status])
+  @@index([expiryDate])
+  @@index([locationId])
+  @@map("equipments")
+}
+
+model InspectionPlan {
+  id           Int      @id @default(autoincrement())
+  name         String
+  description  String?
+  factoryId    Int?     @map("factory_id")
+  cycleType    String   @map("cycle_type") // DAILY|WEEKLY|MONTHLY|QUARTERLY|SPECIAL
+  scheduleText String   @map("schedule_text")
+  assigneeId   Int?     @map("assignee_id")
+  notifyEnabled Boolean @default(true) @map("notify_enabled")
+  isActive     Boolean  @default(true) @map("is_active")
+  lastRunAt    DateTime? @map("last_run_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  factory Factory?         @relation(fields: [factoryId], references: [id], onDelete: SetNull)
+  tasks   InspectionTask[]
+
+  @@index([isActive, cycleType])
+  @@map("inspection_plans")
+}
+
+model InspectionTask {
+  id           Int                  @id @default(autoincrement())
+  planId       Int                  @map("plan_id")
+  equipmentId  Int                  @map("equipment_id")
+  factoryId    Int                  @map("factory_id")
+  assigneeId   Int?                 @map("assignee_id")
+  status       InspectionTaskStatus @default(PENDING)
+  dueAt        DateTime             @map("due_at")
+  completedAt  DateTime?            @map("completed_at")
+  periodKey    String               @map("period_key") // e.g. 2026-12
+  createdAt    DateTime             @default(now()) @map("created_at")
+
+  plan      InspectionPlan  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  equipment Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  assignee  User?           @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  logs      InspectionLog[]
+
+  @@unique([planId, equipmentId, periodKey])
+  @@index([factoryId, status, dueAt])
+  @@index([assigneeId, status])
+  @@map("inspection_tasks")
+}
+
+model InspectionLog {
+  id                 Int              @id @default(autoincrement())
+  equipmentId        Int              @map("equipment_id")
+  taskId             Int?             @map("task_id")
+  inspectorId        Int?             @map("inspector_id")
+  overallResult      InspectionResult @default(NORMAL)
+  inspectionImageUrls Json             @default("[]") @map("inspection_image_urls")
+  checklistResults   Json             @map("checklist_results")
+  description        String?
+  source             InspectionSource @default(H5)
+  geoMeta            Json?            @map("geo_meta")
+  fraudFlags         Json?            @map("fraud_flags")
+  clientSubmissionId String?          @unique @map("client_submission_id")
+  inspectionTime     DateTime         @default(now()) @map("inspection_time")
+
+  equipment Equipment      @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  task      InspectionTask? @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  inspector User?          @relation(fields: [inspectorId], references: [id], onDelete: SetNull)
+  issue     Issue?
+
+  @@index([inspectionTime])
+  @@index([equipmentId, inspectionTime])
+  @@index([overallResult, inspectionTime])
+  @@map("inspection_logs")
+}
+
+model Issue {
+  id            Int           @id @default(autoincrement())
+  ticketNo      String        @unique @map("ticket_no")
+  equipmentId   Int           @map("equipment_id")
+  inspectionId  Int?          @unique @map("inspection_id")
+  title         String
+  description   String
+  severity      IssueSeverity @default(MEDIUM)
+  status        IssueStatus   @default(PENDING)
+  source        IssueSource   @default(H5)
+  issuePhotos   Json          @default("[]") @map("issue_photos")
+  fixedPhotos   Json          @default("[]") @map("fixed_photos")
+  reporterName  String?       @map("reporter_name")
+  reporterPhone String?       @map("reporter_phone")
+  reporterId    Int?          @map("reporter_id")
+  handlerId     Int?          @map("handler_id")
+  handledAt     DateTime?     @map("handled_at")
+  solution      String?
+  auditorId     Int?          @map("auditor_id")
+  auditedAt     DateTime?     @map("audited_at")
+  auditNote     String?       @map("audit_note")
+  slaDueAt      DateTime?     @map("sla_due_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  equipment  Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  inspection InspectionLog?  @relation(fields: [inspectionId], references: [id], onDelete: SetNull)
+  reporter   User?           @relation("IssueReporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  handler    User?           @relation("IssueHandler", fields: [handlerId], references: [id], onDelete: SetNull)
+  auditor    User?           @relation("IssueAuditor", fields: [auditorId], references: [id], onDelete: SetNull)
+  activities IssueActivity[]
+
+  @@index([status, slaDueAt])
+  @@index([equipmentId])
+  @@index([createdAt])
+  @@map("issues")
+}
+
+model IssueActivity {
+  id          Int      @id @default(autoincrement())
+  issueId     Int      @map("issue_id")
+  action      String
+  operatorId  Int?     @map("operator_id")
+  operatorName String? @map("operator_name")
+  fromStatus  String?  @map("from_status")
+  toStatus    String?  @map("to_status")
+  note        String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  @@index([issueId, createdAt])
+  @@map("issue_activities")
+}
+
+model NotificationLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?     @map("user_id")
+  channel   String
+  title     String
+  payload   Json?
+  status    String   @default("SENT")
+  error     String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([channel, createdAt])
+  @@map("notification_logs")
+}
+
+model AuditLog {
+  id         Int        @id @default(autoincrement())
+  userId     Int?       @map("user_id")
+  factoryId  Int?       @map("factory_id")
+  action     String
+  resource   String
+  resourceId String?    @map("resource_id")
+  details    Json?
+  ipAddress  String?    @map("ip_address")
+  level      AuditLevel @default(INFO)
+  status     String     @default("SUCCESS")
+  timestamp  DateTime   @default(now())
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  factory Factory? @relation(fields: [factoryId], references: [id], onDelete: SetNull)
+
+  @@index([factoryId, timestamp])
+  @@index([userId, timestamp])
+  @@index([resource, timestamp])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  id          Int      @id @default(autoincrement())
+  key         String   @unique
+  value       String?
+  description String?
+  updatedAt   DateTime @default(now()) @map("updated_at")
+
+  @@map("system_settings")
+}

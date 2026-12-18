@@ -1,0 +1,339 @@
+import React, { useEffect, useState } from 'react';
+import { AppLayout } from '@/components/layout/AppLayout';
+import { useAuthStore } from '@/stores/auth';
+import { useBranding } from '@/providers/BrandingProvider';
+import { api } from '@/lib/api';
+
+interface EquipmentRow {
+  id: number;
+  code: string;
+  name: string;
+  locationText: string;
+  specifications?: string;
+  status: string;
+  expiryDate: string;
+  lastInspectedAt?: string;
+  equipmentType?: { id: number; name: string };
+  factory?: { id: number; name: string };
+}
+
+export function EquipmentsPage() {
+  const { factoryId } = useAuthStore();
+  const { branding } = useBranding();
+  const [items, setItems] = useState<EquipmentRow[]>([]);
+  const [types, setTypes] = useState<Array<{ id: number; name: string }>>([]);
+  const [factories, setFactories] = useState<Array<{ id: number; name: string }>>([]);
+  const [q, setQ] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [selected, setSelected] = useState<EquipmentRow | null>(null);
+  const [qrMap, setQrMap] = useState<Record<string, { qrContent: string; dataUrl: string }>>({});
+  const [showModal, setShowModal] = useState(false);
+  const [form, setForm] = useState({ code: '', name: '', typeId: '', factoryId: '', locationText: '', specifications: '', productionDate: '2024-01-01', expiryDate: '2034-01-01' });
+  const [msg, setMsg] = useState('');
+
+  const load = () => {
+    api
+      .get('/api/equipments', {
+        params: {
+          ...(factoryId ? { factoryId } : {}),
+          ...(q ? { q } : {}),
+          ...(statusFilter ? { status: statusFilter } : {}),
+          pageSize: 100,
+        },
+      })
+      .then((r) => {
+        const list: EquipmentRow[] = r.data?.items || [];
+        setItems(list);
+        if (list.length > 0 && !selected) setSelected(list[0]);
+      });
+  };
+
+  useEffect(() => {
+    load();
+  }, [factoryId, statusFilter]);
+
+  useEffect(() => {
+    Promise.all([api.get('/api/equipment-types'), api.get('/api/factories')]).then(([t, f]) => {
+      setTypes(t.data || []);
+      setFactories(f.data || []);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!selected) return;
+    if (qrMap[selected.code]) return;
+    api
+      .get(`/api/equipments/${selected.code}/qrcode`)
+      .then((r) => setQrMap((prev) => ({ ...prev, [selected.code]: { qrContent: r.data.qrContent, dataUrl: r.data.dataUrl } })))
+      .catch(() => undefined);
+  }, [selected, qrMap]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await api.post('/api/equipments', {
+        ...form,
+        typeId: Number(form.typeId || types[0]?.id),
+        factoryId: Number(form.factoryId || factories[0]?.id),
+      });
+      setShowModal(false);
+      setMsg('器材新增成功');
+      load();
+    } catch (err: unknown) {
+      const e2 = err as { response?: { data?: { message?: string } } };
+      setMsg(e2.response?.data?.message || '新增失败');
+    }
+  };
+
+  const printLabel = () => {
+    if (!selected) return;
+    window.print();
+  };
+
+  const activeQr = selected ? qrMap[selected.code] : undefined;
+  const unifiedUrl = `${window.location.origin}/q/${selected?.code || 'FP-A-0012'}`;
+
+  return (
+    <AppLayout
+      title="器材台账与统一二维码"
+      subtitle="器材管理 / 全生命周期台账、批量标签打印与一码通扫"
+      searchPlaceholder="搜索编号、名称或位置..."
+      onSearch={setQ}
+      actions={
+        <>
+          <button
+            onClick={async () => {
+              const res = await api.get('/api/equipments/export/excel', { responseType: 'blob' });
+              const url = URL.createObjectURL(res.data);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = 'fire-patrol-equipments.xlsx';
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            Excel 导出
+          </button>
+          <button
+            onClick={() => setShowModal(true)}
+            className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium hover:opacity-95 cursor-pointer"
+          >
+            + 新增器材
+          </button>
+        </>
+      }
+    >
+      {msg && <div className="px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-700">{msg}</div>}
+
+      {/* Filter Bar */}
+      <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-2 no-print">
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 text-xs"
+        >
+          <option value="">全部状态</option>
+          <option value="NORMAL">正常</option>
+          <option value="ABNORMAL">异常</option>
+          <option value="NEAR_EXPIRY">临期</option>
+          <option value="EXPIRED">已到期</option>
+          <option value="SCRAPPED">已报废</option>
+        </select>
+        <button onClick={load} className="h-8 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer">
+          查询
+        </button>
+        <span className="ml-auto text-xs text-slate-500">共 {items.length} 台器材</span>
+      </div>
+
+      {/* Split Table + Unified QR Drawer */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="xl:col-span-8 bg-white rounded-xl border border-slate-200 overflow-hidden no-print">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                  <th className="py-3 px-3">器材编号 / 名称</th>
+                  <th className="py-3 px-3">类型</th>
+                  <th className="py-3 px-3">厂区 / 位置</th>
+                  <th className="py-3 px-3">状态</th>
+                  <th className="py-3 px-3">有效期</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {items.map((eq) => {
+                  const isSel = selected?.id === eq.id;
+                  return (
+                    <tr
+                      key={eq.id}
+                      onClick={() => setSelected(eq)}
+                      className={`cursor-pointer ${isSel ? 'bg-blue-50/70' : 'hover:bg-slate-50'}`}
+                    >
+                      <td className="py-3 px-3">
+                        <div className="font-mono font-bold text-slate-900">{eq.code}</div>
+                        <div className="text-[11px] text-slate-500">{eq.name}</div>
+                      </td>
+                      <td className="py-3 px-3 text-slate-700">{eq.equipmentType?.name || '-'}</td>
+                      <td className="py-3 px-3 text-slate-600">{eq.locationText}</td>
+                      <td className="py-3 px-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                            eq.status === 'ABNORMAL'
+                              ? 'bg-red-50 text-red-600'
+                              : eq.status === 'NEAR_EXPIRY' || eq.status === 'EXPIRED'
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          {eq.status === 'NORMAL' ? '正常' : eq.status === 'ABNORMAL' ? '异常' : eq.status === 'NEAR_EXPIRY' ? '临期' : eq.status === 'EXPIRED' ? '已到期' : '报废'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-slate-600">{new Date(eq.expiryDate).toISOString().slice(0, 10)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Right Unified QR Drawer (also print-ready 70x50mm label) */}
+        <div className="xl:col-span-4 bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[15px] font-bold text-slate-900">统一码标签预览 · 一码通扫</h2>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700">70×50mm</span>
+          </div>
+
+          {selected ? (
+            <>
+              <div className="border-2 border-red-600 rounded-xl p-4 bg-white space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    {branding.showCompanyLogoOnLabel && branding.logoLightUrl ? (
+                      <img src={branding.logoLightUrl} alt="logo" className="w-7 h-7 object-contain" />
+                    ) : (
+                      <div className="w-7 h-7 rounded fp-primary-bg text-white text-xs font-bold flex items-center justify-center">
+                        {branding.brandShortName?.slice(0, 1) || '示'}
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">{branding.brandShortName || branding.brandName}</div>
+                      <div className="text-[10px] fp-primary-text font-semibold">消防器材点检码</div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] text-slate-400">FirePatrol</span>
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <div className="w-28 h-28 bg-slate-900 rounded-lg p-1.5 flex items-center justify-center shrink-0">
+                    {activeQr ? (
+                      <img src={activeQr.dataUrl} alt={selected.code} className="w-full h-full rounded object-contain bg-white" />
+                    ) : (
+                      <span className="text-[10px] text-white">生成二维码...</span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-mono text-base font-bold text-slate-900">{selected.code}</div>
+                    <div className="text-xs font-medium text-slate-700 mt-1">{selected.equipmentType?.name || selected.name}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{selected.specifications || '标准规格'}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{selected.locationText}</div>
+                  </div>
+                </div>
+
+                <div className="text-[10px] text-slate-500 pt-2 border-t border-slate-100">
+                  {branding.labelFooterText || '微信扫码直达小程序点检 · 浏览器扫码打开 H5 点检'}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <div className="text-[11px] text-slate-500 font-medium">统一入口链接</div>
+                <div className="font-mono text-[11px] text-blue-700 break-all">{unifiedUrl}</div>
+                <div className="text-[10px] text-slate-400">兼容微信「扫普通链接二维码打开小程序」与浏览器 302 跳转 H5</div>
+              </div>
+
+              <div className="flex gap-2 no-print">
+                <a
+                  href={activeQr?.dataUrl || '#'}
+                  download={`${selected.code}-qrcode.png`}
+                  className="flex-1 h-10 rounded-lg fp-primary-bg text-white text-xs font-semibold flex items-center justify-center"
+                >
+                  下载高清二维码 PNG
+                </a>
+                <button
+                  onClick={printLabel}
+                  className="h-10 px-4 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  打印标签
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="text-xs text-slate-400 py-12 text-center">请在左侧选择一台器材预览统一码标签</div>
+          )}
+        </div>
+      </div>
+
+      {/* Add Equipment Modal */}
+      {showModal && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">新增消防器材</h3>
+              <button onClick={() => setShowModal(false)} className="text-slate-400 text-sm cursor-pointer">
+                关闭
+              </button>
+            </div>
+            <form onSubmit={handleCreate} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 mb-1">器材编号 *</label>
+                  <input required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="FP-A-0013" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">名称 *</label>
+                  <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="手提式干粉灭火器" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">器材类型</label>
+                  <select value={form.typeId} onChange={(e) => setForm({ ...form, typeId: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+                    {types.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">所属厂区</label>
+                  <select value={form.factoryId} onChange={(e) => setForm({ ...form, factoryId: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+                    {factories.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">具体位置 *</label>
+                  <input required value={form.locationText} onChange={(e) => setForm({ ...form, locationText: e.target.value })} placeholder="A厂区 · 1号车间东门" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">规格型号</label>
+                  <input value={form.specifications} onChange={(e) => setForm({ ...form, specifications: e.target.value })} placeholder="MFZ/ABC4" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowModal(false)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">
+                  取消
+                </button>
+                <button type="submit" className="h-9 px-5 rounded-lg fp-primary-bg text-white font-medium cursor-pointer">
+                  保存器材
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </AppLayout>
+  );
+}

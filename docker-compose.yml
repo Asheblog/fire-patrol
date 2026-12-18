@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fp-dev-postgres
+    environment:
+      POSTGRES_USER: firepatrol
+      POSTGRES_PASSWORD: firepatrol
+      POSTGRES_DB: firepatrol
+    ports:
+      - "5432:5432"
+    volumes:
+      - fp_pg_dev:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: fp-dev-redis
+    ports:
+      - "6379:6379"
+
+volumes:
+  fp_pg_dev:

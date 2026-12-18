@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 8.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Build & test shared package
+        run: |
+          pnpm --filter @fire-patrol/shared build
+          pnpm --filter @fire-patrol/shared test
+
+      - name: Generate Prisma client, build & test API
+        run: |
+          pnpm --filter @fire-patrol/api db:generate
+          pnpm --filter @fire-patrol/api build
+          pnpm --filter @fire-patrol/api test
+
+      - name: Build Web (PC + Mobile H5)
+        run: pnpm --filter @fire-patrol/web build
+
+      - name: Typecheck WeChat Mini Program
+        run: pnpm --filter @fire-patrol/miniprogram typecheck

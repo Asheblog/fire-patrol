@@ -1,0 +1,85 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fire-patrol-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-firepatrol}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-firepatrol}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./storage/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-firepatrol} -d ${POSTGRES_DB:-firepatrol}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: fire-patrol-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-firepatrol_redis}"]
+    volumes:
+      - ./storage/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-firepatrol_redis}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  fire-patrol:
+    image: ${APP_IMAGE:-ghcr.io/asheblog/fire-patrol:latest}
+    container_name: fire-patrol-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-3001}:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      TZ: ${TZ:-Asia/Shanghai}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3001}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-firepatrol}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-firepatrol}?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-firepatrol_redis}@redis:6379/0
+      # --- JWT 鉴权密钥（部署前务必改成随机长字符串）---
+      JWT_SECRET: ${JWT_SECRET:?请在 .env 中设置 JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?请在 .env 中设置 JWT_REFRESH_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-2h}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-30d}
+      # --- 首次启动自动创建默认超级管理员与默认白标（重启不会覆盖已改密码）---
+      INIT_ADMIN_USERNAME: ${INIT_ADMIN_USERNAME:-admin}
+      INIT_ADMIN_PASSWORD: ${INIT_ADMIN_PASSWORD:?请在 .env 中设置 INIT_ADMIN_PASSWORD}
+      INIT_ADMIN_NAME: ${INIT_ADMIN_NAME:-系统管理员}
+      INIT_BRAND_NAME: ${INIT_BRAND_NAME:-FirePatrol}
+      INIT_BRAND_SUBTITLE: ${INIT_BRAND_SUBTITLE:-消防巡检中枢}
+      INIT_BRAND_SHORT_NAME: ${INIT_BRAND_SHORT_NAME:-示例科技}
+      INIT_PRIMARY_COLOR: ${INIT_PRIMARY_COLOR:-#2563EB}
+      AUTO_SEED: ${AUTO_SEED:-true}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      # --- 可选：微信小程序与企微告警 ---
+      WECHAT_APP_ID: ${WECHAT_APP_ID:-}
+      WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
+      WECHAT_SUBSCRIBE_TEMPLATE_ID: ${WECHAT_SUBSCRIBE_TEMPLATE_ID:-}
+      WECOM_WEBHOOK_URL: ${WECOM_WEBHOOK_URL:-}
+      ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
+    volumes:
+      - ./storage/uploads:/app/apps/api/storage/uploads
+      - ./storage/logs:/app/apps/api/storage/logs
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/status').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s

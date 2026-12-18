@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+:root {
+  --fp-action-primary: #2563EB;
+  --fp-action-primary-soft: #EFF6FF;
+  --fp-brand-fire: #DC2626;
+}
+
+.fp-primary-bg {
+  background-color: var(--fp-action-primary);
+}
+.fp-primary-text {
+  color: var(--fp-action-primary);
+}
+.fp-primary-border {
+  border-color: var(--fp-action-primary);
+}
+.fp-bg-soft {
+  background-color: color-mix(in srgb, var(--fp-action-primary) 10%, white);
+  color: var(--fp-action-primary);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}

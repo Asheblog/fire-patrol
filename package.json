@@ -1,0 +1,24 @@
+{
+  "name": "fire-patrol",
+  "version": "2.0.0",
+  "private": true,
+  "description": "FirePatrol — 现代化多厂区消防器材点检与隐患闭环平台（PostgreSQL 16 + 微信小程序 + 品牌白标）",
+  "packageManager": "pnpm@8.15.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "db:generate": "pnpm --filter @fire-patrol/api db:generate",
+    "db:migrate": "pnpm --filter @fire-patrol/api db:migrate:deploy",
+    "db:seed": "pnpm --filter @fire-patrol/api db:seed",
+    "miniprogram:build:weapp": "pnpm --filter @fire-patrol/miniprogram build:weapp"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  }
+}
