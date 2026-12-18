@@ -8,12 +8,15 @@ export function MobileScanPage() {
   const scannerRef = useRef<{ stop: () => Promise<void>; clear: () => void } | null>(null);
   const [manualCode, setManualCode] = useState('');
   const [error, setError] = useState('');
+  const [starting, setStarting] = useState(true);
+  const handledRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     import('html5-qrcode')
       .then(async ({ Html5Qrcode }) => {
         if (!active) return;
+        if (!document.getElementById('fp-qr-reader')) return;
         const scanner = new Html5Qrcode('fp-qr-reader');
         scannerRef.current = scanner as unknown as { stop: () => Promise<void>; clear: () => void };
         try {
@@ -21,24 +24,31 @@ export function MobileScanPage() {
             { facingMode: 'environment' },
             { fps: 10, qrbox: { width: 240, height: 240 } },
             (decodedText) => {
+              if (handledRef.current) return;
               const code = parseQrPayload(decodedText);
               if (code) {
+                handledRef.current = true;
                 void scanner.stop().catch(() => undefined);
                 navigate(`/m/inspection/${encodeURIComponent(code)}`);
               }
             },
             () => undefined,
           );
+          if (active) setStarting(false);
         } catch {
+          if (!active) return;
+          setStarting(false);
           setError('无法访问摄像头（需 HTTPS 或 localhost），请使用下方编号查找');
         }
       })
-      .catch(() => setError('扫码组件加载失败，请使用下方编号查找'));
+      .catch(() => { if (active) { setStarting(false); setError('扫码组件加载失败，请使用下方编号查找'); } });
 
     return () => {
       active = false;
       if (scannerRef.current) {
-        scannerRef.current.stop().catch(() => undefined);
+        scannerRef.current.stop().catch(() => undefined).finally(() => {
+          try { scannerRef.current?.clear(); } catch { /* 已卸载的节点无需清理 */ }
+        });
       }
     };
   }, [navigate]);
@@ -46,7 +56,12 @@ export function MobileScanPage() {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const code = parseQrPayload(manualCode);
-    if (code) navigate(`/m/inspection/${encodeURIComponent(code)}`);
+    if (!code) {
+      setError('请输入有效的器材编号，例如 FP-A-0012');
+      return;
+    }
+    setError('');
+    navigate(`/m/inspection/${encodeURIComponent(code)}`);
   };
 
   return (
@@ -61,7 +76,8 @@ export function MobileScanPage() {
 
       <div className="flex-1 flex flex-col items-center justify-center p-4 min-h-[360px]">
         <div id="fp-qr-reader" className="w-full max-w-[300px] rounded-2xl overflow-hidden border-2 border-sky-400" />
-        {error && <div className="mt-4 text-xs text-amber-300 text-center">{error}</div>}
+        {starting && !error && <div className="mt-4 text-xs text-slate-300 text-center">正在启动摄像头...</div>}
+        {error && <div role="alert" className="mt-4 text-xs text-amber-300 text-center">{error}</div>}
         <p className="mt-4 text-xs text-slate-300">对准消防器材二维码 · 支持强弱光自适应</p>
       </div>
 
@@ -69,6 +85,7 @@ export function MobileScanPage() {
         <div className="text-sm font-bold">无法扫码？按编号快速定位</div>
         <form onSubmit={handleSearch} className="flex gap-2">
           <input
+            aria-label="器材编号"
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
             placeholder="输入器材编号 (如 FP-A-0012)"

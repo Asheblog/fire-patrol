@@ -21,8 +21,8 @@ export class PlansController {
 
   @RequirePermissions('plan:write')
   @Put('plans/:id')
-  update(@Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>) {
-    return this.service.update(id, body);
+  update(@CurrentUser() user: AuthUserPayload, @Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>) {
+    return this.service.update(user, id, body);
   }
 
   @RequirePermissions('plan:write')

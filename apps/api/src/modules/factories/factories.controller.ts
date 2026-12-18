@@ -15,14 +15,14 @@ export class FactoriesController {
 
   @RequirePermissions('factory:write')
   @Post('factories')
-  createFactory(@Body() body: { code: string; name: string; address?: string; contactName?: string; contactPhone?: string }) {
-    return this.service.createFactory(body);
+  createFactory(@CurrentUser() user: AuthUserPayload, @Body() body: { code: string; name: string; address?: string; contactName?: string; contactPhone?: string }) {
+    return this.service.createFactory(user, body);
   }
 
   @RequirePermissions('factory:write')
   @Put('factories/:id')
-  updateFactory(@Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>) {
-    return this.service.updateFactory(id, body);
+  updateFactory(@CurrentUser() user: AuthUserPayload, @Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>) {
+    return this.service.updateFactory(user, id, body);
   }
 
   @Get('locations')
@@ -32,13 +32,13 @@ export class FactoriesController {
 
   @RequirePermissions('factory:write')
   @Post('locations')
-  createLocation(@Body() body: { factoryId: number; name: string; code: string; level?: string; parentId?: number; floorplanX?: number; floorplanY?: number }) {
-    return this.service.createLocation(body);
+  createLocation(@CurrentUser() user: AuthUserPayload, @Body() body: { factoryId: number; name: string; code: string; level?: string; parentId?: number; floorplanX?: number; floorplanY?: number }) {
+    return this.service.createLocation(user, body);
   }
 
   @RequirePermissions('factory:write')
   @Delete('locations/:id')
-  deleteLocation(@Param('id', ParseIntPipe) id: number) {
-    return this.service.deleteLocation(id);
+  deleteLocation(@CurrentUser() user: AuthUserPayload, @Param('id', ParseIntPipe) id: number) {
+    return this.service.deleteLocation(user, id);
   }
 }

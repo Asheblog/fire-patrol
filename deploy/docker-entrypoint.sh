@@ -1,19 +1,19 @@
 #!/bin/sh
 set -e
 
-echo "[FirePatrol] Waiting for PostgreSQL & running database migrations..."
-ATTEMPTS=0
-MAX_ATTEMPTS=30
+# Compose passes raw passwords so PostgreSQL and Redis use the same credentials
+# as their clients. Encode them only when assembling the connection URLs.
+if [ -z "${DATABASE_URL:-}" ]; then
+  DATABASE_URL="$(node -p 'const { POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB } = process.env; "postgresql://" + [POSTGRES_USER, POSTGRES_PASSWORD].map(encodeURIComponent).join(":") + "@postgres:5432/" + encodeURIComponent(POSTGRES_DB) + "?schema=public"')"
+  export DATABASE_URL
+fi
+if [ -z "${REDIS_URL:-}" ] && [ -n "${REDIS_PASSWORD:-}" ]; then
+  REDIS_URL="$(node -p '"redis://:" + encodeURIComponent(process.env.REDIS_PASSWORD) + "@redis:6379/0"')"
+  export REDIS_URL
+fi
 
-until ./node_modules/.bin/prisma migrate deploy; do
-  ATTEMPTS=$((ATTEMPTS + 1))
-  if [ "$ATTEMPTS" -ge "$MAX_ATTEMPTS" ]; then
-    echo "[FirePatrol] Prisma migrate deploy failed after $MAX_ATTEMPTS attempts, exiting."
-    exit 1
-  fi
-  echo "[FirePatrol] PostgreSQL not ready yet ($ATTEMPTS/$MAX_ATTEMPTS), retrying in 2s..."
-  sleep 2
-done
+echo "[FirePatrol] Running database migrations..."
+./node_modules/.bin/prisma migrate deploy
 
 echo "[FirePatrol] Migrations applied. Starting API & Web server on port ${PORT:-3001}..."
 exec node dist/main.js

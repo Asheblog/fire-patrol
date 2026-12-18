@@ -2,6 +2,7 @@ import { Body, Controller, Get, Post, Put, UploadedFile, UseInterceptors } from 
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Public, RequirePermissions } from '../../common/decorators/auth.decorators';
 import { BrandingService } from './branding.service';
+import { getEnv } from '../../config/env';
 
 @Controller()
 export class BrandingController {
@@ -26,7 +27,7 @@ export class BrandingController {
 
   @RequirePermissions('branding:update')
   @Post('api/branding/upload')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: getEnv().maxUploadMb * 1024 * 1024, files: 1 } }))
   uploadAsset(@UploadedFile() file: Express.Multer.File) {
     return this.brandingService.uploadBrandAsset(file);
   }

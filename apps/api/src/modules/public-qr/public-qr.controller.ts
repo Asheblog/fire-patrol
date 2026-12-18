@@ -49,7 +49,7 @@ export class PublicQrController {
   }
 
   @Post('api/uploads/image')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: getEnv().maxUploadMb * 1024 * 1024, files: 1 } }))
   uploadImage(@UploadedFile() file: Express.Multer.File) {
     return this.storage.saveImage(file, 'inspections');
   }

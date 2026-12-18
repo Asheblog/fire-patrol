@@ -1,17 +1,20 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { Flame, Lock, User } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth';
 import { useBranding } from '@/providers/BrandingProvider';
+import { getErrorMessage } from '@/lib/errors';
 
 export function LoginPage() {
   const navigate = useNavigate();
-  const { login } = useAuthStore();
+  const { login, token } = useAuthStore();
   const { branding } = useBranding();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  if (token) return <Navigate to="/dashboard" replace />;
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,8 +24,7 @@ export function LoginPage() {
       await login(username.trim(), password);
       navigate('/dashboard');
     } catch (err: unknown) {
-      const e2 = err as { response?: { data?: { message?: string } } };
-      setError(e2.response?.data?.message || '登录失败，请检查账号密码');
+      setError(getErrorMessage(err, '登录失败，请检查账号密码'));
     } finally {
       setLoading(false);
     }
@@ -53,10 +55,13 @@ export function LoginPage() {
 
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1.5">账号 / 工号</label>
+            <label htmlFor="fp-username" className="block text-xs font-medium text-slate-600 mb-1.5">账号 / 工号</label>
             <div className="flex items-center gap-2 h-11 px-3 bg-slate-50 border border-slate-200 rounded-xl focus-within:border-blue-500">
               <User className="w-4 h-4 text-slate-400" />
               <input
+                id="fp-username"
+                name="username"
+                autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -67,10 +72,13 @@ export function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1.5">密码</label>
+            <label htmlFor="fp-password" className="block text-xs font-medium text-slate-600 mb-1.5">密码</label>
             <div className="flex items-center gap-2 h-11 px-3 bg-slate-50 border border-slate-200 rounded-xl focus-within:border-blue-500">
               <Lock className="w-4 h-4 text-slate-400" />
               <input
+                id="fp-password"
+                name="password"
+                autoComplete="current-password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -81,7 +89,7 @@ export function LoginPage() {
             </div>
           </div>
 
-          {error && <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>}
+          {error && <div role="alert" aria-live="polite" className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>}
 
           <button
             type="submit"

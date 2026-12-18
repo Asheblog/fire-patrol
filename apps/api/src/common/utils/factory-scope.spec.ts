@@ -17,4 +17,10 @@ describe('factory-scope isolation', () => {
     expect(resolveScopedFactoryIds(user, 3)).toEqual([-1]);
     expect(resolveScopedFactoryIds(user)).toEqual([1, 2]);
   });
+
+  it('never treats a missing factory as globally accessible for non-admin roles', () => {
+    const user = { role: 'FACTORY_ADMIN' as const, factoryIds: [1] };
+    expect(canAccessFactory(user, null)).toBe(false);
+    expect(canAccessFactory(user, undefined)).toBe(false);
+  });
 });

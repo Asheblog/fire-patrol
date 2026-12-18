@@ -1,8 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuthStore } from '@/stores/auth';
 import { useBranding } from '@/providers/BrandingProvider';
 import { api } from '@/lib/api';
+import { hasPermission } from '@/lib/access';
+import { getErrorMessage } from '@/lib/errors';
+import { buildEquipmentCreatePayload, defaultEquipmentDates } from '@/lib/equipment';
+
+function formatDate(value: string) {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '-' : d.toLocaleDateString('zh-CN');
+}
 
 interface EquipmentRow {
   id: number;
@@ -18,8 +26,9 @@ interface EquipmentRow {
 }
 
 export function EquipmentsPage() {
-  const { factoryId } = useAuthStore();
+  const { factoryId, user } = useAuthStore();
   const { branding } = useBranding();
+  const canWrite = hasPermission(user, 'equipment:write');
   const [items, setItems] = useState<EquipmentRow[]>([]);
   const [types, setTypes] = useState<Array<{ id: number; name: string }>>([]);
   const [factories, setFactories] = useState<Array<{ id: number; name: string }>>([]);
@@ -28,60 +37,129 @@ export function EquipmentsPage() {
   const [selected, setSelected] = useState<EquipmentRow | null>(null);
   const [qrMap, setQrMap] = useState<Record<string, { qrContent: string; dataUrl: string }>>({});
   const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState({ code: '', name: '', typeId: '', factoryId: '', locationText: '', specifications: '', productionDate: '2024-01-01', expiryDate: '2034-01-01' });
+  const initialDates = defaultEquipmentDates();
+  const emptyForm = { code: '', name: '', typeId: '', factoryId: '', locationText: '', specifications: '', ...initialDates };
+  const [form, setForm] = useState(emptyForm);
   const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [qrError, setQrError] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const requestIdRef = useRef(0);
 
   const load = () => {
+    const reqId = ++requestIdRef.current;
+    setLoading(true);
+    setError('');
     api
       .get('/api/equipments', {
         params: {
           ...(factoryId ? { factoryId } : {}),
-          ...(q ? { q } : {}),
+          ...(q.trim() ? { q: q.trim() } : {}),
           ...(statusFilter ? { status: statusFilter } : {}),
           pageSize: 100,
         },
       })
       .then((r) => {
-        const list: EquipmentRow[] = r.data?.items || [];
+        if (reqId !== requestIdRef.current) return;
+        const list: EquipmentRow[] = Array.isArray(r.data?.items) ? r.data.items : [];
         setItems(list);
-        if (list.length > 0 && !selected) setSelected(list[0]);
-      });
+        setSelected((prev) => (prev ? list.find((e) => e.id === prev.id) ?? list[0] ?? null : list[0] ?? null));
+      })
+      .catch((err) => { if (reqId === requestIdRef.current) setError(getErrorMessage(err, '器材台账加载失败，请重试')); })
+      .finally(() => { if (reqId === requestIdRef.current) setLoading(false); });
   };
 
   useEffect(() => {
+    setSelected(null);
     load();
   }, [factoryId, statusFilter]);
 
   useEffect(() => {
-    Promise.all([api.get('/api/equipment-types'), api.get('/api/factories')]).then(([t, f]) => {
-      setTypes(t.data || []);
-      setFactories(f.data || []);
-    });
+    if (!q.trim()) return;
+    const timer = window.setTimeout(load, 300);
+    return () => window.clearTimeout(timer);
+  }, [q]);
+
+  useEffect(() => {
+    Promise.all([api.get('/api/equipment-types'), api.get('/api/factories')])
+      .then(([t, f]) => {
+        setTypes(Array.isArray(t.data) ? t.data : []);
+        setFactories(Array.isArray(f.data) ? f.data : []);
+      })
+      .catch((err) => setError(getErrorMessage(err, '器材类型或厂区加载失败，请刷新重试')));
   }, []);
 
   useEffect(() => {
     if (!selected) return;
     if (qrMap[selected.code]) return;
+    let active = true;
+    setQrError('');
     api
-      .get(`/api/equipments/${selected.code}/qrcode`)
-      .then((r) => setQrMap((prev) => ({ ...prev, [selected.code]: { qrContent: r.data.qrContent, dataUrl: r.data.dataUrl } })))
-      .catch(() => undefined);
+      .get(`/api/equipments/${encodeURIComponent(selected.code)}/qrcode`)
+      .then((r) => {
+        if (!active) return;
+        if (!r.data?.dataUrl) throw new Error('二维码接口未返回图片');
+        setQrMap((prev) => ({ ...prev, [selected.code]: { qrContent: r.data.qrContent, dataUrl: r.data.dataUrl } }));
+      })
+      .catch((err) => { if (active) setQrError(getErrorMessage(err, '二维码生成失败，请重试')); });
+    return () => { active = false; };
   }, [selected, qrMap]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError('');
+    setMsg('');
+    let payload: ReturnType<typeof buildEquipmentCreatePayload>;
     try {
-      await api.post('/api/equipments', {
-        ...form,
-        typeId: Number(form.typeId || types[0]?.id),
-        factoryId: Number(form.factoryId || factories[0]?.id),
-      });
+      payload = buildEquipmentCreatePayload(form);
+    } catch (validationErr) {
+      setError(getErrorMessage(validationErr, '请检查填写内容'));
+      return;
+    }
+    setCreating(true);
+    try {
+      await api.post('/api/equipments', payload);
       setShowModal(false);
+      setForm({ ...emptyForm, typeId: payload.typeId ? String(payload.typeId) : '', factoryId: payload.factoryId ? String(payload.factoryId) : '' });
       setMsg('器材新增成功');
       load();
-    } catch (err: unknown) {
-      const e2 = err as { response?: { data?: { message?: string } } };
-      setMsg(e2.response?.data?.message || '新增失败');
+    } catch (err) {
+      setShowModal(false);
+      setError(getErrorMessage(err, '新增失败，请重试'));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const exportExcel = async () => {
+    setExporting(true);
+    setError('');
+    setMsg('');
+    try {
+      const res = await api.get('/api/equipments/export/excel', { params: factoryId ? { factoryId } : {}, responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'fire-patrol-equipments.xlsx';
+      a.click();
+      URL.revokeObjectURL(url);
+      setMsg('器材台账 Excel 已导出');
+    } catch (err) {
+      const data = (err as { response?: { data?: unknown } })?.response?.data;
+      if (data instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await data.text()) as { message?: string };
+          setError(parsed.message || '导出失败，请稍后重试');
+        } catch {
+          setError('导出失败，请稍后重试');
+        }
+      } else {
+        setError(getErrorMessage(err, '导出失败，请稍后重试'));
+      }
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -101,30 +179,20 @@ export function EquipmentsPage() {
       onSearch={setQ}
       actions={
         <>
-          <button
-            onClick={async () => {
-              const res = await api.get('/api/equipments/export/excel', { responseType: 'blob' });
-              const url = URL.createObjectURL(res.data);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = 'fire-patrol-equipments.xlsx';
-              a.click();
-              URL.revokeObjectURL(url);
-            }}
-            className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            Excel 导出
+          <button disabled={exporting} onClick={exportExcel} className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-60">
+            {exporting ? '导出中...' : 'Excel 导出'}
           </button>
-          <button
+          {canWrite && <button
             onClick={() => setShowModal(true)}
             className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium hover:opacity-95 cursor-pointer"
           >
             + 新增器材
-          </button>
+          </button>}
         </>
       }
     >
-      {msg && <div className="px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-700">{msg}</div>}
+      {msg && <div role="status" aria-live="polite" className="px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-700 no-print">{msg}</div>}
+      {error && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 no-print">{error}</div>}
 
       {/* Filter Bar */}
       <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-2 no-print">
@@ -140,7 +208,7 @@ export function EquipmentsPage() {
           <option value="EXPIRED">已到期</option>
           <option value="SCRAPPED">已报废</option>
         </select>
-        <button onClick={load} className="h-8 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer">
+        <button type="button" onClick={load} disabled={loading} className="h-8 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
           查询
         </button>
         <span className="ml-auto text-xs text-slate-500">共 {items.length} 台器材</span>
@@ -161,12 +229,16 @@ export function EquipmentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {items.map((eq) => {
+                {loading ? (
+                  <tr><td colSpan={5} className="py-10 text-center text-slate-400">正在加载器材台账...</td></tr>
+                ) : items.length === 0 ? (
+                  <tr><td colSpan={5} className="py-10 text-center text-slate-400">暂无符合条件的器材</td></tr>
+                ) : items.map((eq) => {
                   const isSel = selected?.id === eq.id;
                   return (
                     <tr
                       key={eq.id}
-                      onClick={() => setSelected(eq)}
+                      onClick={() => { setSelected(eq); setError(''); setMsg(''); }}
                       className={`cursor-pointer ${isSel ? 'bg-blue-50/70' : 'hover:bg-slate-50'}`}
                     >
                       <td className="py-3 px-3">
@@ -188,7 +260,7 @@ export function EquipmentsPage() {
                           {eq.status === 'NORMAL' ? '正常' : eq.status === 'ABNORMAL' ? '异常' : eq.status === 'NEAR_EXPIRY' ? '临期' : eq.status === 'EXPIRED' ? '已到期' : '报废'}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-slate-600">{new Date(eq.expiryDate).toISOString().slice(0, 10)}</td>
+                      <td className="py-3 px-3 text-slate-600">{formatDate(eq.expiryDate)}</td>
                     </tr>
                   );
                 })}
@@ -228,6 +300,8 @@ export function EquipmentsPage() {
                   <div className="w-28 h-28 bg-slate-900 rounded-lg p-1.5 flex items-center justify-center shrink-0">
                     {activeQr ? (
                       <img src={activeQr.dataUrl} alt={selected.code} className="w-full h-full rounded object-contain bg-white" />
+                    ) : qrError ? (
+                      <span className="text-[10px] text-amber-200 text-center px-1">二维码生成失败，请切换器材或稍后重试</span>
                     ) : (
                       <span className="text-[10px] text-white">生成二维码...</span>
                     )}
@@ -252,13 +326,19 @@ export function EquipmentsPage() {
               </div>
 
               <div className="flex gap-2 no-print">
-                <a
-                  href={activeQr?.dataUrl || '#'}
-                  download={`${selected.code}-qrcode.png`}
-                  className="flex-1 h-10 rounded-lg fp-primary-bg text-white text-xs font-semibold flex items-center justify-center"
-                >
-                  下载高清二维码 PNG
-                </a>
+                {activeQr ? (
+                  <a
+                    href={activeQr.dataUrl}
+                    download={`${selected.code}-qrcode.png`}
+                    className="flex-1 h-10 rounded-lg fp-primary-bg text-white text-xs font-semibold flex items-center justify-center"
+                  >
+                    下载高清二维码 PNG
+                  </a>
+                ) : (
+                  <button type="button" disabled className="flex-1 h-10 rounded-lg fp-primary-bg text-white text-xs font-semibold flex items-center justify-center opacity-60">
+                    {qrError ? '二维码暂不可用' : '二维码生成中...'}
+                  </button>
+                )}
                 <button
                   onClick={printLabel}
                   className="h-10 px-4 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
@@ -274,7 +354,7 @@ export function EquipmentsPage() {
       </div>
 
       {/* Add Equipment Modal */}
-      {showModal && (
+      {showModal && canWrite && (
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-lg p-6 space-y-4">
             <div className="flex items-center justify-between">
@@ -286,16 +366,17 @@ export function EquipmentsPage() {
             <form onSubmit={handleCreate} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-600 mb-1">器材编号 *</label>
-                  <input required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="FP-A-0013" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                  <label htmlFor="eq-code" className="block text-slate-600 mb-1">器材编号 *</label>
+                  <input id="eq-code" required maxLength={64} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="FP-A-0013" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
                 </div>
                 <div>
-                  <label className="block text-slate-600 mb-1">名称 *</label>
-                  <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="手提式干粉灭火器" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                  <label htmlFor="eq-name" className="block text-slate-600 mb-1">名称 *</label>
+                  <input id="eq-name" required maxLength={128} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="手提式干粉灭火器" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
                 </div>
                 <div>
-                  <label className="block text-slate-600 mb-1">器材类型</label>
-                  <select value={form.typeId} onChange={(e) => setForm({ ...form, typeId: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+                  <label htmlFor="eq-type" className="block text-slate-600 mb-1">器材类型 *</label>
+                  <select id="eq-type" required value={form.typeId} onChange={(e) => setForm({ ...form, typeId: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+                    <option value="">请选择器材类型</option>
                     {types.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
@@ -304,8 +385,9 @@ export function EquipmentsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-slate-600 mb-1">所属厂区</label>
-                  <select value={form.factoryId} onChange={(e) => setForm({ ...form, factoryId: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+                  <label htmlFor="eq-factory" className="block text-slate-600 mb-1">所属厂区 *</label>
+                  <select id="eq-factory" required value={form.factoryId} onChange={(e) => setForm({ ...form, factoryId: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+                    <option value="">请选择所属厂区</option>
                     {factories.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.name}
@@ -314,20 +396,28 @@ export function EquipmentsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-slate-600 mb-1">具体位置 *</label>
-                  <input required value={form.locationText} onChange={(e) => setForm({ ...form, locationText: e.target.value })} placeholder="A厂区 · 1号车间东门" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                  <label htmlFor="eq-location" className="block text-slate-600 mb-1">具体位置 *</label>
+                  <input id="eq-location" required maxLength={255} value={form.locationText} onChange={(e) => setForm({ ...form, locationText: e.target.value })} placeholder="A厂区 · 1号车间东门" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
                 </div>
                 <div>
-                  <label className="block text-slate-600 mb-1">规格型号</label>
-                  <input value={form.specifications} onChange={(e) => setForm({ ...form, specifications: e.target.value })} placeholder="MFZ/ABC4" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                  <label htmlFor="eq-spec" className="block text-slate-600 mb-1">规格型号</label>
+                  <input id="eq-spec" maxLength={128} value={form.specifications} onChange={(e) => setForm({ ...form, specifications: e.target.value })} placeholder="MFZ/ABC4" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                </div>
+                <div>
+                  <label htmlFor="eq-production" className="block text-slate-600 mb-1">生产日期 *</label>
+                  <input id="eq-production" type="date" required value={form.productionDate} onChange={(e) => setForm({ ...form, productionDate: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                </div>
+                <div>
+                  <label htmlFor="eq-expiry" className="block text-slate-600 mb-1">有效截止日 *</label>
+                  <input id="eq-expiry" type="date" required value={form.expiryDate} onChange={(e) => setForm({ ...form, expiryDate: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowModal(false)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">
                   取消
                 </button>
-                <button type="submit" className="h-9 px-5 rounded-lg fp-primary-bg text-white font-medium cursor-pointer">
-                  保存器材
+                <button type="submit" disabled={creating} className="h-9 px-5 rounded-lg fp-primary-bg text-white font-medium cursor-pointer disabled:opacity-60">
+                  {creating ? '保存中...' : '保存器材'}
                 </button>
               </div>
             </form>

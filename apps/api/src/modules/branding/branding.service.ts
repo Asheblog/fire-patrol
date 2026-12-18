@@ -16,8 +16,10 @@ export class BrandingService {
       return { tenantId: 1, ...DEFAULT_BRANDING };
     }
     if (!tenant.branding) {
-      const created = await this.prisma.tenantBranding.create({
-        data: {
+      const created = await this.prisma.tenantBranding.upsert({
+        where: { tenantId: tenant.id },
+        update: {},
+        create: {
           tenantId: tenant.id,
           brandName: DEFAULT_BRANDING.brandName,
           brandSubtitle: DEFAULT_BRANDING.brandSubtitle,

@@ -121,9 +121,8 @@ export class EquipmentsService {
 
   async create(user: AuthUserPayload, rawInput: unknown) {
     const input = equipmentCreateSchema.parse(rawInput);
-    if (!canAccessFactory(user, input.factoryId)) {
-      throw new ForbiddenException('无权在该厂区新增器材');
-    }
+    if (!canAccessFactory(user, input.factoryId)) throw new ForbiddenException('无权在该厂区新增器材');
+    await this.assertLocationInFactory(input.factoryId, input.locationId);
     const prodDate = new Date(input.productionDate);
     const lifecycle = computeEquipmentLifecycle({
       category: input.name,
@@ -154,6 +153,16 @@ export class EquipmentsService {
     if (!existing) throw new NotFoundException('器材不存在');
     if (!canAccessFactory(user, existing.factoryId)) throw new ForbiddenException('无权修改该厂区器材');
 
+    const validStatuses = ['NORMAL', 'ABNORMAL', 'NEAR_EXPIRY', 'EXPIRED', 'SCRAPPED'];
+    if (body.status !== undefined && !validStatuses.includes(String(body.status))) {
+      throw new BadRequestException('无效的器材状态');
+    }
+    let expiryDate: Date | undefined;
+    if (body.expiryDate !== undefined) {
+      expiryDate = new Date(String(body.expiryDate));
+      if (Number.isNaN(expiryDate.getTime())) throw new BadRequestException('无效的有效期日期');
+    }
+
     return this.prisma.equipment.update({
       where: { id },
       data: {
@@ -161,7 +170,7 @@ export class EquipmentsService {
         locationText: body.locationText ? String(body.locationText).trim() : undefined,
         specifications: body.specifications !== undefined ? String(body.specifications) : undefined,
         status: body.status ? (body.status as never) : undefined,
-        expiryDate: body.expiryDate ? new Date(String(body.expiryDate)) : undefined,
+        expiryDate,
         nfcUid: body.nfcUid !== undefined ? (body.nfcUid ? String(body.nfcUid).trim() : null) : undefined,
       },
     });
@@ -187,7 +196,12 @@ export class EquipmentsService {
   }
 
   async exportExcel(user: AuthUserPayload, factoryId?: number): Promise<Buffer> {
-    const { items } = await this.list(user, { factoryId, page: 1, pageSize: 1000 });
+    const factoryIds = resolveScopedFactoryIds(user, factoryId);
+    const items = await this.prisma.equipment.findMany({
+      where: factoryIds ? { factoryId: { in: factoryIds } } : {},
+      orderBy: { updatedAt: 'desc' },
+      include: { equipmentType: true, factory: true },
+    });
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('消防器材台账');
     ws.columns = [
@@ -243,29 +257,47 @@ export class EquipmentsService {
     });
     for (const item of rowQueue.splice(0)) {
       try {
-        const fName = item.locationText.split('·')[0]?.trim();
-        const matchedFactory = factories.find((f) => f.name.includes(fName) || fName?.includes(f.name)) || defaultFactory;
+        const fName = item.locationText.split('·')[0]?.trim() || '';
+        if (!fName) {
+          errors.push(`跳过 ${item.code}: 缺少厂区名称（格式：厂区名 · 位置）`);
+          continue;
+        }
+        const matchedFactory = factories.find((f) => f.name === fName);
+        if (!matchedFactory) {
+          errors.push(`跳过 ${item.code}: 厂区不存在或无权导入 ${fName}`);
+          continue;
+        }
         if (!canAccessFactory(user, matchedFactory.id)) {
           errors.push(`跳过 ${item.code}: 无权导入厂区 ${matchedFactory.name}`);
           continue;
         }
         const lifecycle = computeEquipmentLifecycle({ category: item.name, productionDate: new Date() });
-        await this.prisma.equipment.upsert({
-          where: { code: item.code },
-          update: { name: item.name, locationText: item.locationText, specifications: item.specifications || null },
-          create: {
-            code: item.code,
-            qrToken: randomUUID(),
-            name: item.name,
-            typeId: defaultType.id,
-            factoryId: matchedFactory.id,
-            locationText: item.locationText,
-            specifications: item.specifications || null,
-            productionDate: new Date(),
-            expiryDate: lifecycle.expiryDate,
-            nextHydrotestDate: lifecycle.firstHydrotestDate,
-          },
-        });
+        const existing = await this.prisma.equipment.findUnique({ where: { code: item.code } });
+        if (existing) {
+          if (existing.factoryId !== matchedFactory.id || !canAccessFactory(user, existing.factoryId)) {
+            errors.push(`跳过 ${item.code}: 编号已属于其他厂区或未授权厂区`);
+            continue;
+          }
+          await this.prisma.equipment.update({
+            where: { id: existing.id },
+            data: { name: item.name, locationText: item.locationText, specifications: item.specifications || null, factoryId: matchedFactory.id },
+          });
+        } else {
+          await this.prisma.equipment.create({
+            data: {
+              code: item.code,
+              qrToken: randomUUID(),
+              name: item.name,
+              typeId: defaultType.id,
+              factoryId: matchedFactory.id,
+              locationText: item.locationText,
+              specifications: item.specifications || null,
+              productionDate: new Date(),
+              expiryDate: lifecycle.expiryDate,
+              nextHydrotestDate: lifecycle.firstHydrotestDate,
+            },
+          });
+        }
         created++;
       } catch (e) {
         errors.push(`行 ${item.code}: ${(e as Error).message}`);
@@ -279,5 +311,11 @@ export class EquipmentsService {
       where: user.role === 'SUPER_ADMIN' ? {} : { id: { in: user.factoryIds.length ? user.factoryIds : [-1] } },
       orderBy: { id: 'asc' },
     });
+  }
+
+  private async assertLocationInFactory(factoryId: number, locationId: number | null | undefined): Promise<void> {
+    if (!locationId) return;
+    const location = await this.prisma.location.findUnique({ where: { id: locationId }, select: { factoryId: true } });
+    if (!location || location.factoryId !== factoryId) throw new BadRequestException('点位不属于该厂区');
   }
 }

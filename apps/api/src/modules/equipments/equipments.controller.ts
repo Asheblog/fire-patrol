@@ -18,6 +18,7 @@ import { RequirePermissions } from '../../common/decorators/auth.decorators';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthUserPayload } from '../../common/utils/factory-scope';
 import { EquipmentsService } from './equipments.service';
+import { getEnv } from '../../config/env';
 
 @Controller('api')
 export class EquipmentsController {
@@ -84,14 +85,14 @@ export class EquipmentsController {
 
   @RequirePermissions('equipment:write')
   @Post('equipments/import/excel')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: getEnv().maxUploadMb * 1024 * 1024, files: 1 } }))
   importExcel(@CurrentUser() user: AuthUserPayload, @UploadedFile() file: Express.Multer.File) {
     return this.service.importExcel(user, file.buffer);
   }
 
-  @Get('equipments/:id/qrcode')
-  generateQr(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
-    return this.service.generateQrDataUrl(user, id);
+  @Get('equipments/:code/qrcode')
+  generateQr(@CurrentUser() user: AuthUserPayload, @Param('code') code: string) {
+    return this.service.generateQrDataUrl(user, code);
   }
 
   @RequirePermissions('equipment:write')

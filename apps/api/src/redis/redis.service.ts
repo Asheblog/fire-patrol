@@ -73,6 +73,40 @@ export class RedisService implements OnModuleDestroy {
     this.fallback.delete(key);
   }
 
+  /** SET NX claim; used to make refresh-token rotation and logout mutually exclusive. */
+  async claimOnce(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+    if (this.client) {
+      try {
+        return (await this.client.set(key, value, 'EX', ttlSeconds, 'NX')) === 'OK';
+      } catch {
+        throw new Error('Redis unavailable for one-time token claim');
+      }
+    }
+    if (getEnv().nodeEnv === 'production') throw new Error('Redis unavailable for one-time token claim');
+    const item = this.fallback.get(key);
+    if (item && Date.now() <= item.expiresAt) return false;
+    this.fallback.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+    return true;
+  }
+
+  /** Atomically read and delete a one-time value. Production never falls back to process memory. */
+  async consumeOnce(key: string): Promise<string | null> {
+    if (this.client) {
+      try {
+        return await this.client.getdel(key);
+      } catch {
+        throw new Error('Redis unavailable for one-time credential consumption');
+      }
+    }
+    if (getEnv().nodeEnv === 'production') {
+      throw new Error('Redis unavailable for one-time credential consumption');
+    }
+    const item = this.fallback.get(key);
+    if (!item) return null;
+    this.fallback.delete(key);
+    return Date.now() > item.expiresAt ? null : item.value;
+  }
+
   async ping(): Promise<'redis' | 'memory'> {
     if (this.client) {
       try {

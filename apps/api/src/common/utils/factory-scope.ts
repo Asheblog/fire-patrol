@@ -16,8 +16,8 @@ export interface AuthUserPayload {
  * - 其他角色严格限制在 user.factoryIds 内
  */
 export function canAccessFactory(user: Pick<AuthUserPayload, 'role' | 'factoryIds'>, factoryId: number | null | undefined): boolean {
-  if (!factoryId) return true;
   if (user.role === RoleCode.SUPER_ADMIN) return true;
+  if (!factoryId) return false;
   return user.factoryIds.includes(factoryId);
 }
 
@@ -28,9 +28,9 @@ export function buildFactoryWhere(user: Pick<AuthUserPayload, 'role' | 'factoryI
 
 export function resolveScopedFactoryIds(user: Pick<AuthUserPayload, 'role' | 'factoryIds'>, requestedFactoryId?: number): number[] | undefined {
   if (user.role === RoleCode.SUPER_ADMIN) {
-    return requestedFactoryId ? [requestedFactoryId] : undefined;
+    return typeof requestedFactoryId === 'number' && Number.isFinite(requestedFactoryId) ? [requestedFactoryId] : undefined;
   }
-  if (requestedFactoryId) {
+  if (typeof requestedFactoryId === 'number' && Number.isFinite(requestedFactoryId)) {
     return user.factoryIds.includes(requestedFactoryId) ? [requestedFactoryId] : [-1];
   }
   return user.factoryIds.length > 0 ? user.factoryIds : [-1];

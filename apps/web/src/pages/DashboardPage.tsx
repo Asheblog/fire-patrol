@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuthStore } from '@/stores/auth';
 import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/errors';
 
 interface DashboardData {
   kpis: {
@@ -37,13 +38,18 @@ export function DashboardPage() {
   const { factoryId } = useAuthStore();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const requestRef = useRef(0);
 
   const load = () => {
+    const reqId = ++requestRef.current;
     setLoading(true);
+    setError('');
     api
       .get('/api/reports/dashboard', { params: factoryId ? { factoryId } : {} })
-      .then((r) => setData(r.data))
-      .finally(() => setLoading(false));
+      .then((r) => { if (reqId === requestRef.current) setData(r.data); })
+      .catch((err) => { if (reqId === requestRef.current) setError(getErrorMessage(err, '看板数据加载失败，请重试')); })
+      .finally(() => { if (reqId === requestRef.current) setLoading(false); });
   };
 
   useEffect(() => {
@@ -60,10 +66,10 @@ export function DashboardPage() {
       actions={
         <>
           <button
-            onClick={() => navigate('/reports')}
+            onClick={() => navigate('/m/dashboard')}
             className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
-            导出月报
+            移动工作台
           </button>
           <button
             onClick={() => navigate('/equipments')}
@@ -74,33 +80,34 @@ export function DashboardPage() {
         </>
       }
     >
+      {error && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-3"><span>{error}</span><button type="button" onClick={load} className="font-semibold underline cursor-pointer">重试</button></div>}
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {[
           {
             label: '器材完好率',
-            value: `${kpis?.intactRate ?? 100}%`,
+            value: kpis ? `${kpis.intactRate}%` : loading ? '加载中...' : '—',
             sub: `共 ${kpis?.totalEquipments ?? 0} 台在用器材`,
             color: 'text-emerald-700 bg-emerald-50',
             accent: 'bg-emerald-500',
           },
           {
             label: '本月点检完成率',
-            value: `${kpis?.monthCompletionRate ?? 0}%`,
+            value: kpis ? `${kpis.monthCompletionRate}%` : loading ? '加载中...' : '—',
             sub: `本月已完成 ${kpis?.completedTasksMonth ?? 0} 次`,
             color: 'text-blue-700 bg-blue-50',
             accent: 'bg-blue-600',
           },
           {
             label: '待闭环隐患',
-            value: `${kpis?.pendingIssues ?? 0} 项`,
+            value: kpis ? `${kpis.pendingIssues} 项` : loading ? '加载中...' : '—',
             sub: `异常器材 ${kpis?.abnormalCount ?? 0} 台`,
             color: 'text-red-700 bg-red-50',
             accent: 'bg-red-600',
           },
           {
             label: '30天临期器材',
-            value: `${kpis?.nearExpiryCount ?? 0} 台`,
+            value: kpis ? `${kpis.nearExpiryCount} 台` : loading ? '加载中...' : '—',
             sub: `已到期 ${kpis?.expiredCount ?? 0} 台`,
             color: 'text-amber-700 bg-amber-50',
             accent: 'bg-amber-500',
@@ -148,14 +155,19 @@ export function DashboardPage() {
             </button>
           </div>
           <div className="space-y-2.5">
-            {(data?.urgentIssues || []).length === 0 ? (
+            {loading && !data ? (
+              <div className="text-xs text-slate-400 py-8 text-center">正在加载紧急隐患...</div>
+            ) : error && !data ? (
+              <div className="text-xs text-slate-400 py-8 text-center">加载失败，请点击上方重试</div>
+            ) : (data?.urgentIssues || []).length === 0 ? (
               <div className="text-xs text-slate-400 py-8 text-center">当前无未闭环隐患，状态良好</div>
             ) : (
               data?.urgentIssues.map((iss) => (
-                <div
+                <button
+                  type="button"
                   key={iss.id}
                   onClick={() => navigate('/issues')}
-                  className="p-3 rounded-lg bg-slate-50 hover:bg-blue-50/50 cursor-pointer flex items-start gap-2.5"
+                  className="w-full text-left p-3 rounded-lg bg-slate-50 hover:bg-blue-50/50 cursor-pointer flex items-start gap-2.5"
                 >
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-50 text-red-600 shrink-0">
                     {iss.status === 'PENDING_AUDIT' ? '待复核' : iss.severity === 'CRITICAL' ? '紧急' : '待整改'}
@@ -168,7 +180,7 @@ export function DashboardPage() {
                       {iss.equipment?.code} · {iss.equipment?.locationText}
                     </div>
                   </div>
-                </div>
+                </button>
               ))
             )}
           </div>
@@ -242,7 +254,7 @@ export function DashboardPage() {
                                 : '报废'}
                       </span>
                     </td>
-                    <td className="py-3 px-3 text-slate-600">{new Date(eq.expiryDate).toISOString().slice(0, 10)}</td>
+                    <td className="py-3 px-3 text-slate-600">{Number.isNaN(new Date(eq.expiryDate).getTime()) ? '-' : new Date(eq.expiryDate).toLocaleDateString('zh-CN')}</td>
                     <td className="py-3 px-3">
                       <button onClick={() => navigate(`/m/inspection/${eq.code}`)} className="fp-primary-text font-medium hover:underline cursor-pointer">
                         去点检

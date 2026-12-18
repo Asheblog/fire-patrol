@@ -38,13 +38,13 @@ export class AuthController {
 
   @Public()
   @Post('wechat/login')
-  wechatLogin(@Body() body: { code?: string; openid?: string; unionid?: string }) {
-    return this.authService.wechatLogin(body?.code, body?.openid, body?.unionid);
+  wechatLogin(@Body() body: { code?: string }) {
+    return this.authService.wechatLogin(body?.code);
   }
 
   @Public()
   @Post('wechat/bind')
-  wechatBind(@Body() body: { openid: string; unionid?: string; username: string; password: string }) {
+  wechatBind(@Body() body: { bindTicket: string; username: string; password: string }) {
     return this.authService.wechatBind(body);
   }
 

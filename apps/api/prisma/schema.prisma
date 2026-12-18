@@ -400,7 +400,7 @@ model InspectionLog {
   equipmentId        Int              @map("equipment_id")
   taskId             Int?             @map("task_id")
   inspectorId        Int?             @map("inspector_id")
-  overallResult      InspectionResult @default(NORMAL)
+  overallResult      InspectionResult @default(NORMAL) @map("overall_result")
   inspectionImageUrls Json             @default("[]") @map("inspection_image_urls")
   checklistResults   Json             @map("checklist_results")
   description        String?

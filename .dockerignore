@@ -5,9 +5,9 @@ node_modules
 **/dist
 .turbo
 *.log
-storage
+storage/
 apps/api/storage
 apps/api/public
-.env
-.env.*
+**/.env
+**/.env.*
 coverage

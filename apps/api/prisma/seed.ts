@@ -1,6 +1,6 @@
-import { getEnv } from '../config/env';
-import { BootstrapService } from './bootstrap.service';
-import { PrismaService } from './prisma.service';
+import { getEnv } from '../src/config/env';
+import { BootstrapService } from '../src/prisma/bootstrap.service';
+import { PrismaService } from '../src/prisma/prisma.service';
 
 async function main(): Promise<void> {
   const prisma = new PrismaService();

@@ -11,22 +11,23 @@ export class UsersController {
 
   @RequirePermissions('user:read')
   @Get('users')
-  list() {
-    return this.service.list();
+  list(@CurrentUser() user: AuthUserPayload) {
+    return this.service.list(user);
   }
 
   @RequirePermissions('user:write')
   @Post('users')
-  create(@Body() body: { username: string; password: string; fullName: string; role?: RoleCode; factoryIds?: number[]; phone?: string }) {
-    return this.service.create(body);
+  create(@CurrentUser() user: AuthUserPayload, @Body() body: { username: string; password: string; fullName: string; role?: RoleCode; factoryIds?: number[]; phone?: string }) {
+    return this.service.create(user, body);
   }
 
   @RequirePermissions('user:write')
   @Put('users/:id')
-  update(@Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>) {
-    return this.service.update(id, body as never);
+  update(@CurrentUser() user: AuthUserPayload, @Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>) {
+    return this.service.update(user, id, body as never);
   }
 
+  @RequirePermissions('user:read')
   @Get('rbac/roles')
   roles() {
     return this.service.rolesAndPermissions();

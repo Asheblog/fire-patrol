@@ -47,7 +47,22 @@ export class ReportsService {
       ]);
 
     const intactRate = totalEquipments > 0 ? Math.round((normalCount / totalEquipments) * 1000) / 10 : 100;
-    const monthCompletionRate = totalEquipments > 0 ? Math.min(100, Math.round((completedTasksMonth / totalEquipments) * 1000) / 10) : 0;
+    const [monthTasks, monthCompleted] = await Promise.all([
+      this.prisma.inspectionTask.count({
+        where: {
+          createdAt: { gte: monthStart },
+          ...(factoryIds ? { factoryId: { in: factoryIds } } : {}),
+        },
+      }),
+      this.prisma.inspectionTask.count({
+        where: {
+          createdAt: { gte: monthStart },
+          status: 'COMPLETED',
+          ...(factoryIds ? { factoryId: { in: factoryIds } } : {}),
+        },
+      }),
+    ]);
+    const monthCompletionRate = monthTasks > 0 ? Math.round((monthCompleted / monthTasks) * 1000) / 10 : 0;
 
     const factories = await this.prisma.factory.findMany({
       where: { isActive: true, ...(factoryIds ? { id: { in: factoryIds } } : {}) },
@@ -58,22 +73,23 @@ export class ReportsService {
     });
 
     // 近6月趋势
-    const monthlyTrend = [];
-    for (let i = 5; i >= 0; i--) {
-      const mStart = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const mEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 1);
-      const monthLogs = await this.prisma.inspectionLog.count({
-        where: {
-          inspectionTime: { gte: mStart, lt: mEnd },
-          ...(factoryIds ? { equipment: { factoryId: { in: factoryIds } } } : {}),
-        },
-      });
-      monthlyTrend.push({
-        month: `${mStart.getMonth() + 1}月`,
-        inspections: monthLogs,
-        rate: Math.min(100, Math.max(70, totalEquipments > 0 ? Math.round((monthLogs / (totalEquipments * 1.1)) * 100) : 90 + (5 - i))),
-      });
-    }
+    const monthlyTrend = await Promise.all(
+      Array.from({ length: 6 }, (_, idx) => 5 - idx).map(async (offset) => {
+        const mStart = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+        const mEnd = new Date(now.getFullYear(), now.getMonth() - offset + 1, 1);
+        const monthLogs = await this.prisma.inspectionLog.count({
+          where: {
+            inspectionTime: { gte: mStart, lt: mEnd },
+            ...(factoryIds ? { equipment: { factoryId: { in: factoryIds } } } : {}),
+          },
+        });
+        return {
+          month: `${mStart.getMonth() + 1}月`,
+          inspections: monthLogs,
+          rate: totalEquipments > 0 ? Math.min(100, Math.round((monthLogs / totalEquipments) * 1000) / 10) : 0,
+        };
+      }),
+    );
 
     const urgentIssues = await this.prisma.issue.findMany({
       where: {
@@ -125,15 +141,17 @@ export class ReportsService {
     const branding = await this.branding.getBranding();
     const dash = await this.dashboard(user, factoryId);
     const factoryIds = resolveScopedFactoryIds(user, factoryId);
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const logsThisMonth = await this.prisma.inspectionLog.findMany({
       where: {
+        inspectionTime: { gte: monthStart },
         ...(factoryIds ? { equipment: { factoryId: { in: factoryIds } } } : {}),
       },
       orderBy: { inspectionTime: 'desc' },
       take: 100,
       include: { equipment: { select: { code: true, name: true, locationText: true } }, inspector: { select: { fullName: true } } },
     });
-    const now = new Date();
     return {
       branding,
       reportMeta: {

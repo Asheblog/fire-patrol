@@ -1,5 +1,7 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common';
 import type { Response } from 'express';
+import { ZodError } from 'zod';
+import { getEnv } from '../../config/env';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -11,7 +13,14 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     let message = '服务器内部错误';
     let details: unknown = undefined;
 
-    if (exception instanceof HttpException) {
+    if (exception instanceof ZodError) {
+      status = HttpStatus.BAD_REQUEST;
+      message = exception.issues[0]?.message || '请求参数校验失败';
+      details = exception.issues;
+    } else if (exception instanceof Error && (exception as Error & { code?: string }).code === 'LIMIT_FILE_SIZE') {
+      status = HttpStatus.PAYLOAD_TOO_LARGE;
+      message = `上传文件大小超过限制（最大 ${getEnv().maxUploadMb} MB）`;
+    } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
       if (typeof body === 'string') {

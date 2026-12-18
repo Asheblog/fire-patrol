@@ -1,14 +1,21 @@
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { RoleCode } from '@prisma/client';
+import { Prisma, RoleCode } from '@prisma/client';
 import axios from 'axios';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
-import { loginSchema, wechatBindSchema } from '@fire-patrol/shared';
+import { z } from 'zod';
+import { loginSchema } from '@fire-patrol/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { getEnv } from '../../config/env';
 import { AuthUserPayload } from '../../common/utils/factory-scope';
+
+const wechatBindInputSchema = z.object({
+  bindTicket: z.string().min(16).max(128),
+  username: z.string().trim().min(2).max(64),
+  password: z.string().min(6).max(128),
+});
 
 @Injectable()
 export class AuthService {
@@ -21,14 +28,21 @@ export class AuthService {
   private async buildUserPayload(userId: number): Promise<AuthUserPayload> {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      include: { factoryAssignments: true, userRoles: { include: { role: { include: { rolePermissions: { include: { permission: true } } } } } } },
+      include: {
+        factoryAssignments: true,
+        userRoles: {
+          where: { role: { isActive: true } },
+          include: { role: { include: { rolePermissions: { where: { permission: { isActive: true } }, include: { permission: true } } } } },
+        },
+      },
     });
+    if (!user.isActive) throw new UnauthorizedException('账号不存在或已停用');
     const factoryIds = user.factoryAssignments.map((f) => f.factoryId);
     if (user.defaultFactoryId && !factoryIds.includes(user.defaultFactoryId)) {
       factoryIds.push(user.defaultFactoryId);
     }
     const extraPermissions = Array.from(
-      new Set(user.userRoles.flatMap((ur) => ur.role.rolePermissions.map((rp) => rp.permission.code))),
+      new Set(user.userRoles.filter((ur) => ur.role.isActive).flatMap((ur) => ur.role.rolePermissions.map((rp) => rp.permission.code))),
     );
     return {
       sub: user.id,
@@ -73,12 +87,14 @@ export class AuthService {
   async refresh(refreshToken: string) {
     if (!refreshToken) throw new UnauthorizedException('缺少刷新令牌');
     const env = getEnv();
-    const blacklisted = await this.redis.get(`bl:${refreshToken}`);
-    if (blacklisted) throw new UnauthorizedException('令牌已注销');
     try {
-      const decoded = await this.jwtService.verifyAsync<AuthUserPayload & { jti?: string }>(refreshToken, {
+      const decoded = await this.jwtService.verifyAsync<AuthUserPayload & { type?: string; jti?: string; exp?: number }>(refreshToken, {
         secret: env.jwtRefreshSecret,
       });
+      if (decoded.type !== 'refresh' || !decoded.jti) throw new UnauthorizedException('刷新令牌无效');
+      const ttl = Math.max(60, (decoded.exp || Math.floor(Date.now() / 1000) + 30 * 24 * 3600) - Math.floor(Date.now() / 1000));
+      const claimed = await this.redis.claimOnce(`bl:${refreshToken}`, '1', ttl);
+      if (!claimed) throw new UnauthorizedException('令牌已注销或已使用');
       const payload = await this.buildUserPayload(decoded.sub);
       return this.issueTokens(payload);
     } catch {
@@ -93,32 +109,31 @@ export class AuthService {
     return { ok: true };
   }
 
-  async wechatLogin(code?: string, openidInput?: string, unionid?: string) {
+  async wechatLogin(code?: string) {
     const env = getEnv();
-    let openid = openidInput || '';
-    let unionidResolved = unionid || '';
+    if (!code || typeof code !== 'string') throw new BadRequestException('缺少微信登录凭证');
+    let openid = '';
+    let unionidResolved = '';
 
-    if (!openid && code) {
-      if (env.wechatAppId && env.wechatAppSecret) {
-        const resp = await axios.get('https://api.weixin.qq.com/sns/jscode2session', {
-          params: {
-            appid: env.wechatAppId,
-            secret: env.wechatAppSecret,
-            js_code: code,
-            grant_type: 'authorization_code',
-          },
-          timeout: 8000,
-        });
-        if (resp.data?.errcode) {
-          throw new BadRequestException(`微信登录失败: ${resp.data.errmsg || resp.data.errcode}`);
-        }
-        openid = resp.data.openid || '';
-        unionidResolved = resp.data.unionid || unionidResolved;
-      } else if (env.nodeEnv !== 'production' && code.startsWith('dev_openid_')) {
-        openid = code;
-      } else {
-        throw new BadRequestException('服务端尚未配置 WECHAT_APP_ID / WECHAT_APP_SECRET');
+    if (env.wechatAppId && env.wechatAppSecret) {
+      const resp = await axios.get('https://api.weixin.qq.com/sns/jscode2session', {
+        params: {
+          appid: env.wechatAppId,
+          secret: env.wechatAppSecret,
+          js_code: code,
+          grant_type: 'authorization_code',
+        },
+        timeout: 8000,
+      });
+      if (resp.data?.errcode) {
+        throw new BadRequestException(`微信登录失败: ${resp.data.errmsg || resp.data.errcode}`);
       }
+      openid = resp.data.openid || '';
+      unionidResolved = resp.data.unionid || unionidResolved;
+    } else if (env.nodeEnv !== 'production' && code.startsWith('dev_openid_')) {
+      openid = code;
+    } else {
+      throw new BadRequestException('服务端尚未配置 WECHAT_APP_ID / WECHAT_APP_SECRET');
     }
 
     if (!openid) {
@@ -130,7 +145,9 @@ export class AuthService {
       include: { user: true },
     });
     if (!binding || !binding.user.isActive) {
-      return { bound: false, openid, unionid: unionidResolved };
+      const bindTicket = randomUUID().replace(/-/g, '');
+      await this.redis.set(`wx:bind:${bindTicket}`, JSON.stringify({ openid, unionid: unionidResolved }), 300);
+      return { bound: false, needsBind: true, bindTicket, ticketExpiresIn: 300 };
     }
 
     const payload = await this.buildUserPayload(binding.userId);
@@ -138,8 +155,8 @@ export class AuthService {
     return { bound: true, openid, ...tokens };
   }
 
-  async wechatBind(input: { openid: string; unionid?: string; username: string; password: string }) {
-    const parsed = wechatBindSchema.parse(input);
+  async wechatBind(input: { bindTicket: string; username: string; password: string }) {
+    const parsed = wechatBindInputSchema.parse(input);
     const user = await this.prisma.user.findUnique({ where: { username: parsed.username } });
     if (!user || !user.isActive) {
       throw new UnauthorizedException('系统工号不存在或已停用');
@@ -147,11 +164,32 @@ export class AuthService {
     const ok = await bcrypt.compare(parsed.password, user.passwordHash);
     if (!ok) throw new UnauthorizedException('工号密码错误');
 
-    await this.prisma.userOAuthBinding.upsert({
-      where: { provider_openid: { provider: 'WECHAT_MP', openid: parsed.openid } },
-      update: { userId: user.id, unionid: parsed.unionid },
-      create: { userId: user.id, provider: 'WECHAT_MP', openid: parsed.openid, unionid: parsed.unionid },
-    });
+    const ticketRaw = await this.redis.consumeOnce(`wx:bind:${parsed.bindTicket}`);
+    if (!ticketRaw) throw new UnauthorizedException('绑定凭证无效或已过期，请重新扫码登录');
+    let ticket: { openid?: string; unionid?: string };
+    try {
+      ticket = JSON.parse(ticketRaw);
+    } catch {
+      throw new UnauthorizedException('绑定凭证无效，请重新扫码登录');
+    }
+    if (!ticket.openid) throw new UnauthorizedException('绑定凭证无效，请重新扫码登录');
+    const providerOpenid = { provider: 'WECHAT_MP' as const, openid: ticket.openid };
+    const existing = await this.prisma.userOAuthBinding.findUnique({ where: { provider_openid: providerOpenid } });
+    if (existing && existing.userId !== user.id) {
+      throw new BadRequestException('该微信已绑定其他系统账号，请先解绑后再试');
+    }
+    try {
+      if (existing) {
+        await this.prisma.userOAuthBinding.update({ where: { provider_openid: providerOpenid }, data: { unionid: ticket.unionid || null } });
+      } else {
+        await this.prisma.userOAuthBinding.create({ data: { userId: user.id, ...providerOpenid, unionid: ticket.unionid || null } });
+      }
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new BadRequestException('该微信已绑定其他系统账号，请先解绑后再试');
+      }
+      throw err;
+    }
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     const payload = await this.buildUserPayload(user.id);
     const tokens = await this.issueTokens(payload);

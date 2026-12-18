@@ -3,7 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { planCreateSchema } from '@fire-patrol/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { AuthUserPayload, buildFactoryWhere, canAccessFactory } from '../../common/utils/factory-scope';
+import { AuthUserPayload, buildFactoryWhere, canAccessFactory, resolveScopedFactoryIds } from '../../common/utils/factory-scope';
 
 @Injectable()
 export class PlansService {
@@ -38,8 +38,15 @@ export class PlansService {
 
   async create(user: AuthUserPayload, rawInput: unknown) {
     const input = planCreateSchema.parse(rawInput);
-    if (input.factoryId && !canAccessFactory(user, input.factoryId)) {
+    if (input.factoryId != null && !canAccessFactory(user, input.factoryId)) {
       throw new ForbiddenException('无权为该厂区创建巡检计划');
+    }
+    if (input.factoryId == null && user.role !== 'SUPER_ADMIN') {
+      throw new ForbiddenException('仅超级管理员可创建全局巡检计划');
+    }
+    if (input.assigneeId != null) {
+      const assignee = await this.prisma.user.findUnique({ where: { id: input.assigneeId }, select: { isActive: true } });
+      if (!assignee?.isActive) throw new BadRequestException('指派的巡检人员不存在或已停用');
     }
     return this.prisma.inspectionPlan.create({
       data: {
@@ -54,9 +61,12 @@ export class PlansService {
     });
   }
 
-  async update(id: number, body: Record<string, unknown>) {
+  async update(user: AuthUserPayload, id: number, body: Record<string, unknown>) {
     const existing = await this.prisma.inspectionPlan.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('巡检计划不存在');
+    if (user.role !== 'SUPER_ADMIN' && (!existing.factoryId || !canAccessFactory(user, existing.factoryId))) {
+      throw new ForbiddenException('无权修改该巡检计划');
+    }
     return this.prisma.inspectionPlan.update({
       where: { id },
       data: {
@@ -71,6 +81,11 @@ export class PlansService {
   async generateTasks(user: AuthUserPayload, planId: number) {
     const plan = await this.prisma.inspectionPlan.findUnique({ where: { id: planId } });
     if (!plan) throw new NotFoundException('巡检计划不存在');
+    if (plan.factoryId) {
+      if (!canAccessFactory(user, plan.factoryId)) throw new ForbiddenException('无权操作该巡检计划');
+    } else if (user.role !== 'SUPER_ADMIN') {
+      throw new ForbiddenException('全局巡检计划仅超级管理员可生成任务');
+    }
     const equipments = await this.prisma.equipment.findMany({
       where: {
         status: { not: 'SCRAPPED' },
@@ -82,35 +97,30 @@ export class PlansService {
     const now = new Date();
     const periodKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const dueAt = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
-    let created = 0;
-
-    for (const eq of equipments) {
-      const existing = await this.prisma.inspectionTask.findUnique({
-        where: { planId_equipmentId_periodKey: { planId: plan.id, equipmentId: eq.id, periodKey } },
-      });
-      if (existing) continue;
-      await this.prisma.inspectionTask.create({
-        data: {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.inspectionTask.createMany({
+        data: equipments.map((eq) => ({
           planId: plan.id,
           equipmentId: eq.id,
           factoryId: eq.factoryId,
           assigneeId: plan.assigneeId,
           dueAt,
           periodKey,
-        },
+        })),
+        skipDuplicates: true,
       });
-      created++;
-    }
-    await this.prisma.inspectionPlan.update({ where: { id: plan.id }, data: { lastRunAt: new Date() } });
-    return { planId: plan.id, periodKey, created, totalEquipments: equipments.length };
+      await tx.inspectionPlan.update({ where: { id: plan.id }, data: { lastRunAt: new Date() } });
+      return created;
+    });
+    return { planId: plan.id, periodKey, created: result.count, totalEquipments: equipments.length };
   }
 
   async myTasks(user: AuthUserPayload, factoryId?: number) {
-    const whereFactory = buildFactoryWhere(user);
+    const factoryIds = resolveScopedFactoryIds(user, factoryId);
     const tasks = await this.prisma.inspectionTask.findMany({
       where: {
         status: { in: ['PENDING', 'IN_PROGRESS', 'OVERDUE'] },
-        ...(factoryId ? { factoryId } : whereFactory),
+        ...(factoryIds ? { factoryId: { in: factoryIds } } : {}),
         ...(user.role === 'SUPER_ADMIN' ? {} : { OR: [{ assigneeId: user.sub }, { assigneeId: null }] }),
       },
       orderBy: [{ dueAt: 'asc' }],

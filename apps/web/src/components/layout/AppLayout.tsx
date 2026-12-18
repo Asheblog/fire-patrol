@@ -17,6 +17,7 @@ import {
 import { useAuthStore } from '@/stores/auth';
 import { useBranding } from '@/providers/BrandingProvider';
 import { api } from '@/lib/api';
+import { hasPermission } from '@/lib/access';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: '总览看板', icon: LayoutDashboard, perm: 'dashboard:read' },
@@ -41,8 +42,8 @@ export interface AppLayoutProps {
 export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearch, children }: AppLayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, factoryId, setFactoryId, fetchMe, logout } = useAuthStore();
-  const { branding } = useBranding();
+  const { user, factoryId, setFactoryId, fetchMe, logout, loading: userLoading, error: userError } = useAuthStore();
+  const { branding, loading: brandLoading, error: brandError, refreshBranding } = useBranding();
 
   useEffect(() => {
     if (!user) void fetchMe();
@@ -50,17 +51,28 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
 
   const [factories, setFactories] = useState<Array<{ id: number; name: string }>>([]);
   const [pendingIssues, setPendingIssues] = useState(0);
+  const [navError, setNavError] = useState('');
 
   useEffect(() => {
+    if (!user) return;
+    let active = true;
+    setNavError('');
     api
       .get('/api/factories')
-      .then((r) => setFactories(r.data || []))
-      .catch(() => undefined);
-    api
-      .get('/api/issues', { params: { status: 'PENDING', pageSize: 1 } })
-      .then((r) => setPendingIssues(r.data?.total || 0))
-      .catch(() => undefined);
-  }, [location.pathname]);
+      .then((r) => { if (active) setFactories(Array.isArray(r.data) ? r.data : []); })
+      .catch(() => { if (active) setNavError('厂区列表加载失败'); });
+    if (hasPermission(user, 'issue:read')) {
+      api
+        .get('/api/issues', { params: { status: 'PENDING', pageSize: 1, ...(factoryId ? { factoryId } : {}) } })
+        .then((r) => { if (active) setPendingIssues(r.data?.total || 0); })
+        .catch(() => undefined);
+    } else {
+      setPendingIssues(0);
+    }
+    return () => { active = false; };
+  }, [location.pathname, user, factoryId]);
+
+  const visibleNav = NAV_ITEMS.filter((item) => hasPermission(user, item.perm));
 
   const roleLabelMap: Record<string, string> = {
     SUPER_ADMIN: '超级管理员',
@@ -95,19 +107,22 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
             onChange={(e) => setFactoryId(e.target.value ? Number(e.target.value) : null)}
             className="mt-1 w-full bg-transparent text-[12px] font-medium text-white outline-none cursor-pointer"
           >
-            <option value="" className="text-slate-900">
-              全部厂区 ({factories.length})
-            </option>
+            {user?.role === 'SUPER_ADMIN' && (
+              <option value="" className="text-slate-900">
+                全部厂区 ({factories.length})
+              </option>
+            )}
             {factories.map((f) => (
               <option key={f.id} value={f.id} className="text-slate-900">
                 {f.name}
               </option>
             ))}
           </select>
+          {navError && <div className="mt-1 text-[10px] text-amber-300">{navError}</div>}
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+          {visibleNav.map((item) => {
             const Icon = item.icon;
             const active = location.pathname.startsWith(item.to);
             return (
@@ -141,8 +156,9 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
               logout();
               navigate('/login');
             }}
+            aria-label="退出登录"
             title="退出登录"
-            className="text-slate-400 hover:text-white p-1"
+            className="text-slate-400 hover:text-white p-2 cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -168,13 +184,32 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
                 />
               </div>
             )}
-            <button className="relative w-9 h-9 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-600">
+            <Link
+              to="/issues"
+              aria-label={`待整改隐患 ${pendingIssues} 项`}
+              title={`待整改隐患 ${pendingIssues} 项`}
+              className="relative w-9 h-9 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-600"
+            >
               <Bell className="w-4 h-4" />
               {pendingIssues > 0 && <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-600 rounded-full" />}
-            </button>
+            </Link>
             {actions}
           </div>
         </header>
+
+        {(brandError || userError) && (
+          <div role="alert" className="mx-6 mt-4 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between gap-3">
+            <span>{brandError ? `品牌配置加载失败：${brandError}` : `用户信息加载失败：${userError}`}</span>
+            <button
+              type="button"
+              onClick={() => (brandError ? refreshBranding().catch(() => undefined) : fetchMe())}
+              disabled={brandLoading || userLoading}
+              className="shrink-0 font-semibold underline cursor-pointer disabled:opacity-50"
+            >
+              {brandLoading || userLoading ? '加载中...' : '重试'}
+            </button>
+          </div>
+        )}
 
         <main className="flex-1 p-6 space-y-5">{children}</main>
 

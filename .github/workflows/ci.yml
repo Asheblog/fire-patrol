@@ -10,6 +10,17 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-postgres
+        ports: [5432/tcp]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: [6379/tcp]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
     steps:
       - uses: actions/checkout@v4
 
@@ -25,7 +36,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Build & test shared package
         run: |
@@ -38,8 +49,26 @@ jobs:
           pnpm --filter @fire-patrol/api build
           pnpm --filter @fire-patrol/api test
 
-      - name: Build Web (PC + Mobile H5)
-        run: pnpm --filter @fire-patrol/web build
+      - name: Build & test Web (PC + Mobile H5)
+        run: |
+          pnpm --filter @fire-patrol/web build
+          node --test apps/web/tests/*.test.mjs
 
-      - name: Typecheck WeChat Mini Program
-        run: pnpm --filter @fire-patrol/miniprogram typecheck
+      - name: Migrate PostgreSQL and smoke-test API + Web
+        env:
+          NODE_ENV: production
+          DATABASE_URL: postgresql://postgres:ci-postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?schema=public
+          REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
+          JWT_SECRET: ci-only-access-secret-not-for-deployment
+          JWT_REFRESH_SECRET: ci-only-refresh-secret-not-for-deployment
+          INIT_ADMIN_PASSWORD: ci-only-admin-password-not-for-deployment
+          SEED_DEMO_DATA: 'true'
+        run: |
+          pnpm db:migrate
+          node deploy/smoke-test.mjs --exercise-inspection
+
+      - name: Typecheck, test and build WeChat Mini Program
+        run: |
+          pnpm --filter @fire-patrol/miniprogram typecheck
+          pnpm --filter @fire-patrol/miniprogram test
+          pnpm miniprogram:build:weapp

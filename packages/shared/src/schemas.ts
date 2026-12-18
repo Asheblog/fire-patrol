@@ -7,8 +7,7 @@ export const loginSchema = z.object({
 });
 
 export const wechatBindSchema = z.object({
-  openid: z.string().min(4).max(128),
-  unionid: z.string().max(128).optional(),
+  bindTicket: z.string().min(16).max(128),
   username: z.string().trim().min(2).max(64),
   password: z.string().min(6).max(128),
 });
