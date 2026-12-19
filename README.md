@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/readme-cover.png" alt="FirePatrol — 多厂区消防器材扫码点检与隐患闭环管理平台" width="100%" />
+</p>
+
 # FirePatrol
 
 > 现代化多厂区消防器材扫码点检与隐患闭环管理平台（PostgreSQL 16 + 微信小程序 + 品牌白标 + 1Panel 一键部署）。
@@ -13,6 +17,24 @@
 - **PostgreSQL 16 + Redis 7**：原生 ENUM、JSONB 检查记录、`pg_trgm` 模糊检索与 Redis 会话状态。
 - **品牌白标与企业定制**：支持公司 Logo 上传（深色/浅色/Favicon/报告章）、5 套品牌主色实时热切换（CSS Variables，零重新打包）、独立域名、标签打印抬头与迎检合规报告封面。
 - **点检模板与隐患闭环**：内置点检预设模板与数值阈值判异、隐患整改与复核、全员免登录隐患上报。
+
+## 系统界面预览
+
+以下是使用演示数据制作的界面示意，点击图片可查看原图。
+
+| 安全管理总览看板 | 器材台账与一码通扫 |
+| :---: | :---: |
+| [![安全管理总览看板](docs/assets/preview-dashboard.png)](docs/assets/preview-dashboard.png) | [![器材台账与一码通扫](docs/assets/preview-equipments.png)](docs/assets/preview-equipments.png) |
+
+| 隐患闭环治理工作台 | 品牌白标与企业定制 |
+| :---: | :---: |
+| [![隐患闭环治理工作台](docs/assets/preview-issues.png)](docs/assets/preview-issues.png) | [![品牌白标与企业定制](docs/assets/preview-branding.png)](docs/assets/preview-branding.png) |
+
+<p align="center">
+  <a href="docs/assets/preview-miniprogram.png">
+    <img src="docs/assets/preview-miniprogram.png" alt="微信小程序与移动 H5 现场应急点检" width="100%" />
+  </a>
+</p>
 
 ## 仓库结构
 
