@@ -385,7 +385,7 @@ model InspectionTask {
   createdAt    DateTime             @default(now()) @map("created_at")
 
   plan      InspectionPlan  @relation(fields: [planId], references: [id], onDelete: Cascade)
-  equipment Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  equipment Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
   assignee  User?           @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   logs      InspectionLog[]
 
@@ -410,7 +410,7 @@ model InspectionLog {
   clientSubmissionId String?          @unique @map("client_submission_id")
   inspectionTime     DateTime         @default(now()) @map("inspection_time")
 
-  equipment Equipment      @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  equipment Equipment      @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
   task      InspectionTask? @relation(fields: [taskId], references: [id], onDelete: SetNull)
   inspector User?          @relation(fields: [inspectorId], references: [id], onDelete: SetNull)
   issue     Issue?
@@ -446,7 +446,7 @@ model Issue {
   createdAt     DateTime      @default(now()) @map("created_at")
   updatedAt     DateTime      @updatedAt @map("updated_at")
 
-  equipment  Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  equipment  Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
   inspection InspectionLog?  @relation(fields: [inspectionId], references: [id], onDelete: SetNull)
   reporter   User?           @relation("IssueReporter", fields: [reporterId], references: [id], onDelete: SetNull)
   handler    User?           @relation("IssueHandler", fields: [handlerId], references: [id], onDelete: SetNull)

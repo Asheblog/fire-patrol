@@ -38,10 +38,12 @@ export interface AppLayoutProps {
   actions?: React.ReactNode;
   searchPlaceholder?: string;
   onSearch?: (q: string) => void;
+  onSearchSubmit?: (q: string) => void;
+  searchValue?: string;
   children: React.ReactNode;
 }
 
-export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearch, children }: AppLayoutProps) {
+export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearch, onSearchSubmit, searchValue, children }: AppLayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, factoryId, setFactoryId, fetchMe, logout, loading: userLoading, error: userError } = useAuthStore();
@@ -62,6 +64,11 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
   const [pwdMsg, setPwdMsg] = useState('');
   const [pwdError, setPwdError] = useState('');
   const [pwdSaving, setPwdSaving] = useState(false);
+  const [searchText, setSearchText] = useState(searchValue ?? '');
+
+  useEffect(() => {
+    if (searchValue !== undefined) setSearchText(searchValue);
+  }, [searchValue]);
 
   const openPwdModal = () => {
     setOldPwd('');
@@ -70,6 +77,10 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
     setPwdMsg('');
     setPwdError('');
     setShowPwdModal(true);
+  };
+
+  const closePwdModal = () => {
+    if (!pwdSaving) setShowPwdModal(false);
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -82,6 +93,10 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
     }
     if (newPwd.length < 6) {
       setPwdError('新密码长度不能少于 6 位');
+      return;
+    }
+    if (newPwd.length > 128) {
+      setPwdError('新密码长度不能超过 128 位');
       return;
     }
     if (newPwd !== confirmPwd) {
@@ -122,13 +137,25 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
   }, [location.pathname, user, factoryId]);
 
   const visibleNav = NAV_ITEMS.filter((item) => hasPermission(user, item.perm));
+  const searchMode = onSearchSubmit ? 'submit' : onSearch ? 'live' : null;
+  const inputValue = searchValue !== undefined ? searchValue : searchText;
+
+  const handleSearchChange = (value: string) => {
+    setSearchText(value);
+    if (searchMode === 'live') onSearch?.(value);
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (searchMode === 'submit') onSearchSubmit?.(inputValue.trim());
+  };
 
   const roleLabelMap: Record<string, string> = {
     SUPER_ADMIN: '超级管理员',
-    FACTORY_ADMIN: '厂区管理员',
-    INSPECTOR: '点检员',
+    FACTORY_ADMIN: '厂区安全管理员',
+    INSPECTOR: '一线点检员',
     RECTIFIER: '整改专员',
-    AUDITOR: '复核员',
+    AUDITOR: '安全复核员',
   };
 
   return (
@@ -232,15 +259,30 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {onSearch && (
-              <div className="hidden lg:flex items-center gap-2 h-9 w-[240px] px-3 bg-slate-50 border border-slate-200 rounded-lg">
+            {searchMode && (
+              <form
+                role="search"
+                onSubmit={handleSearchSubmit}
+                className="hidden lg:flex items-center gap-2 h-9 w-[240px] px-3 bg-slate-50 border border-slate-200 rounded-lg"
+              >
                 <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <input
+                  aria-label="搜索"
                   placeholder={searchPlaceholder || '搜索编号 / 位置...'}
-                  onChange={(e) => onSearch(e.target.value)}
-                  className="bg-transparent text-xs outline-none w-full"
+                  value={inputValue}
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                  className="bg-transparent text-xs outline-none w-full min-w-0"
                 />
-              </div>
+                {searchMode === 'submit' && (
+                  <button
+                    type="submit"
+                    aria-label="提交搜索"
+                    className="shrink-0 h-7 px-2 rounded-md fp-primary-bg text-white text-[11px] font-medium cursor-pointer hover:opacity-95"
+                  >
+                    搜索
+                  </button>
+                )}
+              </form>
             )}
             <Link
               to="/issues"
@@ -280,11 +322,19 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
       </div>
 
       {showPwdModal && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 no-print" onClick={() => setShowPwdModal(false)}>
-          <div className="bg-white rounded-2xl w-full max-w-sm p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 no-print" onClick={closePwdModal}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="change-password-title"
+            tabIndex={-1}
+            className="bg-white rounded-2xl w-full max-w-sm p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === 'Escape' && !pwdSaving) setShowPwdModal(false); }}
+          >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">修改登录密码</h3>
-              <button type="button" onClick={() => setShowPwdModal(false)} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer">
+              <h3 id="change-password-title" className="text-base font-bold text-slate-900">修改登录密码</h3>
+              <button type="button" onClick={closePwdModal} disabled={pwdSaving} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer disabled:opacity-60">
                 关闭
               </button>
             </div>
@@ -309,6 +359,7 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
                   type="password"
                   required
                   minLength={6}
+                  maxLength={128}
                   autoComplete="new-password"
                   value={newPwd}
                   onChange={(e) => setNewPwd(e.target.value)}
@@ -323,6 +374,7 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
                   type="password"
                   required
                   minLength={6}
+                  maxLength={128}
                   autoComplete="new-password"
                   value={confirmPwd}
                   onChange={(e) => setConfirmPwd(e.target.value)}
@@ -333,7 +385,7 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
               {pwdError && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{pwdError}</div>}
               {pwdMsg && <div role="status" aria-live="polite" className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700">{pwdMsg}</div>}
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowPwdModal(false)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">
+                <button type="button" onClick={closePwdModal} disabled={pwdSaving} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer disabled:opacity-60">
                   {pwdMsg ? '完成' : '取消'}
                 </button>
                 <button type="submit" disabled={pwdSaving} className="h-9 px-4 rounded-lg fp-primary-bg text-white font-semibold cursor-pointer disabled:opacity-60">

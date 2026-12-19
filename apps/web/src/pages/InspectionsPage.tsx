@@ -13,7 +13,7 @@ interface InspectionRow {
   inspectionTime: string;
   inspectionImageUrls?: string[];
   checklistResults?: Array<{ itemName?: string; result?: string; note?: string; numericValue?: number; unit?: string }>;
-  geoMeta?: { distanceMeters?: number; latitude?: number; longitude?: number } | null;
+  geoMeta?: { distanceMeters?: number; lat?: number; lng?: number; channel?: string; capturedAt?: string } | null;
   fraudFlags?: string[] | null;
   equipment?: { id: number; code: string; name: string; locationText: string; factory?: { name: string } };
   inspector?: { id: number; fullName: string; username: string };
@@ -23,10 +23,10 @@ interface InspectionRow {
 const SOURCE_LABEL: Record<string, string> = {
   H5: '移动 H5',
   MINIPROGRAM: '微信小程序',
-  WEB: 'PC 后台',
   WEB_MANUAL: 'PC 后台',
-  MANUAL: 'PC 后台',
 };
+
+const PAGE_SIZE = 100;
 
 function formatTime(value: string) {
   const d = new Date(value);
@@ -38,32 +38,35 @@ export function InspectionsPage() {
   const { factoryId } = useAuthStore();
   const [items, setItems] = useState<InspectionRow[]>([]);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [resultFilter, setResultFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<InspectionRow | null>(null);
-  const [detail, setDetail] = useState<InspectionRow | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
   const requestRef = useRef(0);
 
-  const load = () => {
+  const load = (nextPage: number) => {
     const reqId = ++requestRef.current;
+    setPage(nextPage);
     setLoading(true);
     setError('');
+    setItems([]);
+    setSelected(null);
     api
       .get('/api/inspections', {
         params: {
           ...(factoryId ? { factoryId } : {}),
           ...(resultFilter ? { result: resultFilter } : {}),
-          pageSize: 100,
+          page: nextPage,
+          pageSize: PAGE_SIZE,
         },
       })
       .then((r) => {
         if (reqId !== requestRef.current) return;
-        const list: InspectionRow[] = Array.isArray(r.data?.items) ? r.data.items : [];
+        const list: InspectionRow[] = r.data.items;
         setItems(list);
-        setTotal(typeof r.data?.total === 'number' ? r.data.total : list.length);
-        setSelected((prev) => (prev ? list.find((i) => i.id === prev.id) ?? list[0] ?? null : list[0] ?? null));
+        setTotal(r.data.total);
+        setSelected(list[0] ?? null);
       })
       .catch((err) => {
         if (reqId === requestRef.current) setError(getErrorMessage(err, '点检记录加载失败，请重试'));
@@ -74,23 +77,13 @@ export function InspectionsPage() {
   };
 
   useEffect(() => {
-    setSelected(null);
-    setDetail(null);
-    load();
+    setTotal(0);
+    load(1);
+    return () => { requestRef.current++; };
   }, [factoryId, resultFilter]);
 
-  const openDetail = (row: InspectionRow) => {
-    setSelected(row);
-    setDetail(row);
-    setDetailLoading(true);
-    api
-      .get(`/api/inspections/${row.id}`)
-      .then((r) => setDetail(r.data))
-      .catch(() => undefined)
-      .finally(() => setDetailLoading(false));
-  };
-
-  const activeDetail = detail && selected && detail.id === selected.id ? detail : selected;
+  // The list endpoint includes all fields displayed in the detail panel.
+  const activeDetail = selected;
 
   return (
     <AppLayout
@@ -99,7 +92,7 @@ export function InspectionsPage() {
       actions={
         <button
           type="button"
-          onClick={load}
+          onClick={() => load(page)}
           disabled={loading}
           className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60"
         >
@@ -110,7 +103,7 @@ export function InspectionsPage() {
       {error && (
         <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-3">
           <span>{error}</span>
-          <button type="button" onClick={load} className="font-semibold underline cursor-pointer">重试</button>
+          <button type="button" onClick={() => load(page)} className="font-semibold underline cursor-pointer">重试</button>
         </div>
       )}
 
@@ -125,7 +118,7 @@ export function InspectionsPage() {
           <option value="NORMAL">正常</option>
           <option value="ABNORMAL">异常</option>
         </select>
-        <button type="button" onClick={load} disabled={loading} className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
+        <button type="button" onClick={() => load(1)} disabled={loading} className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
           查询
         </button>
         <span className="ml-auto text-xs text-slate-500">共 {total} 条点检记录</span>
@@ -157,7 +150,7 @@ export function InspectionsPage() {
                   return (
                     <tr
                       key={row.id}
-                      onClick={() => openDetail(row)}
+                      onClick={() => setSelected(row)}
                       className={`cursor-pointer ${isSel ? 'bg-blue-50/70' : 'hover:bg-slate-50'}`}
                     >
                       <td className="py-3 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">{row.equipment?.code || '-'}</td>
@@ -193,7 +186,7 @@ export function InspectionsPage() {
                       <td className="py-3 px-3 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={(e) => { e.stopPropagation(); openDetail(row); }}
+                          onClick={(e) => { e.stopPropagation(); setSelected(row); }}
                           className="fp-primary-text font-medium hover:underline cursor-pointer"
                         >
                           查看明细
@@ -205,6 +198,13 @@ export function InspectionsPage() {
               </tbody>
             </table>
           </div>
+          {total > PAGE_SIZE && (
+            <nav aria-label="点检记录分页" className="p-3 flex items-center justify-end gap-3 border-t border-slate-200 text-xs text-slate-600">
+              <button type="button" disabled={loading || page === 1} onClick={() => load(page - 1)} className="px-2 py-1 rounded border border-slate-200 disabled:opacity-50 cursor-pointer">上一页</button>
+              <span>第 {page} / {Math.ceil(total / PAGE_SIZE)} 页</span>
+              <button type="button" disabled={loading || page >= Math.ceil(total / PAGE_SIZE)} onClick={() => load(page + 1)} className="px-2 py-1 rounded border border-slate-200 disabled:opacity-50 cursor-pointer">下一页</button>
+            </nav>
+          )}
         </div>
 
         <div className="xl:col-span-4 bg-white rounded-xl border border-slate-200 p-5 space-y-4">
@@ -232,7 +232,6 @@ export function InspectionsPage() {
                   点检人：{activeDetail.inspector?.fullName || '-'} · 来源：{SOURCE_LABEL[activeDetail.source] || activeDetail.source}
                 </div>
                 <div className="text-[11px] text-slate-500">时间：{formatTime(activeDetail.inspectionTime)}</div>
-                {detailLoading && <div className="text-[11px] text-blue-600">正在加载完整明细...</div>}
               </div>
 
               {activeDetail.description && (
@@ -270,6 +269,17 @@ export function InspectionsPage() {
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 space-y-1">
                   <div className="text-[11px] font-bold">防作弊标记</div>
                   <div className="text-[11px] break-all">{activeDetail.fraudFlags.join(' / ')}</div>
+                </div>
+              )}
+
+              {activeDetail.geoMeta && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                  <div className="text-[11px] font-bold text-slate-600">现场定位</div>
+                  {activeDetail.geoMeta.lat !== undefined && activeDetail.geoMeta.lng !== undefined && (
+                    <div className="text-slate-700">纬度 {activeDetail.geoMeta.lat} · 经度 {activeDetail.geoMeta.lng}</div>
+                  )}
+                  {activeDetail.geoMeta.distanceMeters !== undefined && <div>距离器材 {Math.round(activeDetail.geoMeta.distanceMeters)} 米</div>}
+                  {activeDetail.geoMeta.capturedAt && <div>采集时间：{formatTime(activeDetail.geoMeta.capturedAt)}</div>}
                 </div>
               )}
 

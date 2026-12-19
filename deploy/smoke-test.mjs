@@ -35,7 +35,7 @@ async function inspectDemoEquipment(accessToken, signal) {
 
   const equipment = await fetch(base + '/api/equipments/by-code/' + code, { headers, signal });
   assert.equal(equipment.status, 200);
-  const { equipmentType: { checklistTemplates } } = await equipment.json();
+  const { id: equipmentId, equipmentType: { checklistTemplates } } = await equipment.json();
   const pressure = checklistTemplates.find((item) => item.inputType === 'NUMBER');
   assert.ok(pressure && typeof pressure.minValue === 'number', 'Demo equipment has a numeric pressure template');
 
@@ -74,6 +74,12 @@ async function inspectDemoEquipment(accessToken, signal) {
   assert.equal(duplicate.id, created.id);
   assert.equal(duplicate.issue?.id, created.issue.id);
   console.log('Authenticated QR generation, evidence upload, threshold evaluation and idempotent inspection passed');
+
+  const removal = await fetch(base + '/api/equipments/' + equipmentId, { method: 'DELETE', headers, signal });
+  assert.equal(removal.status, 409, 'Equipment with safety history cannot be deleted');
+  const log = await fetch(base + '/api/inspections/' + created.id, { headers, signal });
+  assert.equal(log.status, 200, 'Rejected delete preserves the inspection');
+  assert.equal((await log.json()).issue?.id, created.issue.id, 'Rejected delete preserves the linked issue');
 }
 
 const deadline = setTimeout(() => server.kill(), 15_000);

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import QRCode from 'qrcode';
@@ -153,6 +153,11 @@ export class EquipmentsService {
     if (!existing) throw new NotFoundException('器材不存在');
     if (!canAccessFactory(user, existing.factoryId)) throw new ForbiddenException('无权修改该厂区器材');
 
+    for (const [field, label] of [['name', '器材名称'], ['locationText', '具体位置']] as const) {
+      if (body[field] !== undefined && (typeof body[field] !== 'string' || !body[field].trim())) {
+        throw new BadRequestException(`请填写${label}`);
+      }
+    }
     const validStatuses = ['NORMAL', 'ABNORMAL', 'NEAR_EXPIRY', 'EXPIRED', 'SCRAPPED'];
     if (body.status !== undefined && !validStatuses.includes(String(body.status))) {
       throw new BadRequestException('无效的器材状态');
@@ -161,6 +166,7 @@ export class EquipmentsService {
     if (body.expiryDate !== undefined) {
       expiryDate = new Date(String(body.expiryDate));
       if (Number.isNaN(expiryDate.getTime())) throw new BadRequestException('无效的有效期日期');
+      if (expiryDate < existing.productionDate) throw new BadRequestException('有效截止日不能早于生产日期');
     }
 
     return this.prisma.equipment.update({
@@ -180,7 +186,14 @@ export class EquipmentsService {
     const existing = await this.prisma.equipment.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('器材不存在');
     if (!canAccessFactory(user, existing.factoryId)) throw new ForbiddenException('无权删除该厂区器材');
-    return this.prisma.equipment.delete({ where: { id } });
+    try {
+      return await this.prisma.equipment.delete({ where: { id } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+        throw new ConflictException('器材已有点检、隐患或巡检任务记录，不能永久删除，请改为报废');
+      }
+      throw error;
+    }
   }
 
   getUnifiedQrContent(code: string): string {

@@ -7,6 +7,14 @@ import { hasPermission } from '@/lib/access';
 import { getErrorMessage } from '@/lib/errors';
 import { buildRectifyPayload, validateAudit } from '@/lib/issues';
 
+function buildQuickIssuePayload(form: { equipmentCode: string; severity: string; description: string }) {
+  const equipmentCode = form.equipmentCode.trim();
+  const description = form.description.trim();
+  if (!equipmentCode) throw new Error('请填写关联器材编号');
+  if (!description) throw new Error('请填写隐患描述');
+  return { equipmentCode, severity: form.severity, description };
+}
+
 interface IssueRow {
   id: number;
   ticketNo: string;
@@ -182,22 +190,24 @@ export function IssuesPage({ mobile = false }: { mobile?: boolean }) {
     setReportError('');
     setMsg('');
     setError('');
-    if (!reportForm.equipmentCode.trim() || !reportForm.description.trim()) {
-      setReportError('器材编号与隐患描述必填');
+    let payload: ReturnType<typeof buildQuickIssuePayload>;
+    try {
+      payload = buildQuickIssuePayload(reportForm);
+    } catch (validationErr) {
+      setReportError(getErrorMessage(validationErr, '请检查上报内容'));
       return;
     }
     setReporting(true);
     try {
-      const r = await api.post('/api/issues', {
-        equipmentCode: reportForm.equipmentCode.trim(),
-        severity: reportForm.severity,
-        description: reportForm.description.trim(),
-      });
+      const r = await api.post('/api/issues', payload);
       setShowReportModal(false);
       setReportForm({ equipmentCode: '', severity: 'MEDIUM', description: '' });
       setMsg(`隐患单 ${r.data?.ticketNo || ''} 已上报，已进入待整改队列`);
-      setStatus('PENDING');
-      load(r.data?.id);
+      if (status === 'PENDING') {
+        load(r.data?.id);
+      } else {
+        setStatus('PENDING');
+      }
     } catch (err) {
       setReportError(getErrorMessage(err, '上报失败，请检查器材编号后重试'));
     } finally {
@@ -207,6 +217,45 @@ export function IssuesPage({ mobile = false }: { mobile?: boolean }) {
 
   const showList = !isMobile || !detail;
   const showDetail = !isMobile || Boolean(detail);
+
+  const reportModal = showReportModal && canRectify ? (
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setShowReportModal(false)}>
+      <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-bold text-slate-900">快速上报隐患</h3>
+          <button type="button" onClick={() => setShowReportModal(false)} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer">
+            关闭
+          </button>
+        </div>
+        <form onSubmit={handleQuickReport} className="space-y-3 text-xs">
+          <div>
+            <label htmlFor="issue-eq-code" className="block text-slate-600 mb-1">关联器材编号 *</label>
+            <input id="issue-eq-code" required value={reportForm.equipmentCode} onChange={(e) => setReportForm({ ...reportForm, equipmentCode: e.target.value })} placeholder="如 FP-A-0012" className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono" />
+          </div>
+          <div>
+            <label htmlFor="issue-severity" className="block text-slate-600 mb-1">隐患等级</label>
+            <select id="issue-severity" value={reportForm.severity} onChange={(e) => setReportForm({ ...reportForm, severity: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
+              <option value="LOW">一般隐患</option>
+              <option value="MEDIUM">中等隐患</option>
+              <option value="HIGH">高危隐患</option>
+              <option value="CRITICAL">紧急隐患</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="issue-desc" className="block text-slate-600 mb-1">隐患描述 *</label>
+            <textarea id="issue-desc" required rows={3} maxLength={1000} value={reportForm.description} onChange={(e) => setReportForm({ ...reportForm, description: e.target.value })} placeholder="说明现场异常情况、缺失部件或压力不足等具体问题..." className="w-full p-3 rounded-lg border border-slate-200" />
+          </div>
+          {reportError && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{reportError}</div>}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setShowReportModal(false)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">取消</button>
+            <button type="submit" disabled={reporting} className="h-9 px-5 rounded-lg fp-primary-bg text-white font-semibold cursor-pointer disabled:opacity-60">
+              {reporting ? '上报中...' : '提交隐患单'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  ) : null;
 
   const content = (
     <div className={isMobile ? 'min-h-screen bg-[#F8FAFC] max-w-[430px] mx-auto pb-8' : 'space-y-5'}>
@@ -408,6 +457,7 @@ export function IssuesPage({ mobile = false }: { mobile?: boolean }) {
         </div>}
       </div>
       </div>
+      {isMobile && reportModal}
       </div>
   );
 
@@ -418,44 +468,7 @@ export function IssuesPage({ mobile = false }: { mobile?: boolean }) {
       subtitle="现场上报 → 分派整改 → 复核审核 → 归档关闭（支持 SLA 预警）"
     >
       {content}
-      {showReportModal && canRectify && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setShowReportModal(false)}>
-          <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">快速上报隐患</h3>
-              <button type="button" onClick={() => setShowReportModal(false)} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer">
-                关闭
-              </button>
-            </div>
-            <form onSubmit={handleQuickReport} className="space-y-3 text-xs">
-              <div>
-                <label htmlFor="issue-eq-code" className="block text-slate-600 mb-1">关联器材编号 *</label>
-                <input id="issue-eq-code" required value={reportForm.equipmentCode} onChange={(e) => setReportForm({ ...reportForm, equipmentCode: e.target.value })} placeholder="如 FP-A-0012" className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono" />
-              </div>
-              <div>
-                <label htmlFor="issue-severity" className="block text-slate-600 mb-1">隐患等级</label>
-                <select id="issue-severity" value={reportForm.severity} onChange={(e) => setReportForm({ ...reportForm, severity: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-                  <option value="LOW">一般隐患</option>
-                  <option value="MEDIUM">中等隐患</option>
-                  <option value="HIGH">高危隐患</option>
-                  <option value="CRITICAL">紧急隐患</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="issue-desc" className="block text-slate-600 mb-1">隐患描述 *</label>
-                <textarea id="issue-desc" required rows={3} maxLength={1000} value={reportForm.description} onChange={(e) => setReportForm({ ...reportForm, description: e.target.value })} placeholder="说明现场异常情况、缺失部件或压力不足等具体问题..." className="w-full p-3 rounded-lg border border-slate-200" />
-              </div>
-              {reportError && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{reportError}</div>}
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowReportModal(false)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">取消</button>
-                <button type="submit" disabled={reporting} className="h-9 px-5 rounded-lg fp-primary-bg text-white font-semibold cursor-pointer disabled:opacity-60">
-                  {reporting ? '上报中...' : '提交隐患单'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {reportModal}
     </AppLayout>
   );
 }

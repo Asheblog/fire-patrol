@@ -16,13 +16,27 @@ interface UserRow {
   factoryAssignments?: Array<{ factory: { id: number; name: string } }>;
 }
 
-const ROLE_LABELS: Record<string, string> = {
-  SUPER_ADMIN: '超级管理员',
-  FACTORY_ADMIN: '厂区管理员',
-  INSPECTOR: '点检员',
-  RECTIFIER: '整改专员',
-  AUDITOR: '复核员',
-};
+const ROLE_OPTIONS = [
+  { value: 'INSPECTOR', label: '一线点检员' },
+  { value: 'FACTORY_ADMIN', label: '厂区安全管理员' },
+  { value: 'RECTIFIER', label: '整改专员' },
+  { value: 'AUDITOR', label: '安全复核员' },
+  { value: 'SUPER_ADMIN', label: '超级管理员' },
+] as const;
+
+const ROLE_LABELS: Record<string, string> = Object.fromEntries(ROLE_OPTIONS.map((role) => [role.value, role.label]));
+const NON_SUPER_ASSIGNABLE_ROLES = new Set<string>(['INSPECTOR', 'RECTIFIER', 'AUDITOR']);
+
+function assignableRoleOptions(actorRole: string | undefined, currentRole?: string) {
+  const base = actorRole === 'SUPER_ADMIN'
+    ? ROLE_OPTIONS
+    : ROLE_OPTIONS.filter((role) => NON_SUPER_ASSIGNABLE_ROLES.has(role.value));
+  if (currentRole && !base.some((role) => role.value === currentRole)) {
+    const current = ROLE_OPTIONS.find((role) => role.value === currentRole);
+    return current ? [current, ...base] : base;
+  }
+  return base;
+}
 
 export function UsersPage() {
   const { user: currentUser } = useAuthStore();
@@ -37,7 +51,7 @@ export function UsersPage() {
   const emptyForm = { username: '', password: '', fullName: '', role: 'INSPECTOR', factoryIds: [] as number[] };
   const [form, setForm] = useState(emptyForm);
   const canWrite = hasPermission(currentUser, 'user:write');
-  const canWriteFactory = hasPermission(currentUser, 'factory:write');
+  const canCreateFactory = currentUser?.role === 'SUPER_ADMIN' && hasPermission(currentUser, 'factory:write');
   const canReadLogs = hasPermission(currentUser, 'audit:read');
 
   // 编辑用户弹窗
@@ -107,21 +121,38 @@ export function UsersPage() {
     });
   };
 
+  const closeEdit = () => {
+    if (!editSaving) setEditingUser(null);
+  };
+
   const handleEditSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUser) return;
     setEditError('');
+    const fullName = editForm.fullName.trim();
+    if (!fullName) {
+      setEditError('姓名必填');
+      return;
+    }
     if (editForm.password && editForm.password.length < 6) {
       setEditError('重置密码长度不能少于 6 位');
+      return;
+    }
+    if (editForm.password.length > 128) {
+      setEditError('重置密码长度不能超过 128 位');
+      return;
+    }
+    if (editForm.role !== 'SUPER_ADMIN' && editForm.factoryIds.length === 0) {
+      setEditError('非超级管理员必须至少分配一个厂区');
       return;
     }
     setEditSaving(true);
     try {
       const payload: Record<string, unknown> = {
-        fullName: editForm.fullName.trim(),
-        role: editForm.role,
+        fullName,
         isActive: editForm.isActive,
       };
+      if (editForm.role !== editingUser.primaryRole) payload.role = editForm.role;
       if (editForm.role !== 'SUPER_ADMIN') {
         payload.factoryIds = editForm.factoryIds;
       }
@@ -197,7 +228,7 @@ export function UsersPage() {
                       </span>
                     </td>
                     <td className="py-3 px-4 text-slate-500">
-                      {u.factoryAssignments?.map((a) => a.factory.name).join('、') || '全部厂区'}
+                      {u.primaryRole === 'SUPER_ADMIN' ? '全部厂区' : (u.factoryAssignments?.map((a) => a.factory.name).join('、') || '未分配厂区')}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-medium ${u.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
@@ -224,13 +255,11 @@ export function UsersPage() {
             <form onSubmit={handleCreate} className="space-y-2.5 text-xs">
               <input required autoComplete="off" aria-label="工号或用户名" placeholder="工号 / 用户名" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
               <input required aria-label="姓名" placeholder="姓名" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
-              <input required type="password" autoComplete="new-password" minLength={6} aria-label="初始密码" placeholder="初始密码 (至少6位)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+              <input required type="password" autoComplete="new-password" minLength={6} maxLength={128} aria-label="初始密码" placeholder="初始密码 (至少6位)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
               <select aria-label="角色选择" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-                <option value="INSPECTOR">一线点检员</option>
-                <option value="FACTORY_ADMIN">厂区安全管理员</option>
-                <option value="RECTIFIER">整改专员</option>
-                <option value="AUDITOR">安全复核员</option>
-                <option value="SUPER_ADMIN">超级管理员</option>
+                {assignableRoleOptions(currentUser?.role).map((role) => (
+                  <option key={role.value} value={role.value}>{role.label}</option>
+                ))}
               </select>
               {form.role !== 'SUPER_ADMIN' && (
                 <fieldset>
@@ -251,16 +280,18 @@ export function UsersPage() {
             </form>
           </div>}
 
-          {canWriteFactory && (
+          {canCreateFactory && (
             <div className="bg-white rounded-xl border border-slate-200 p-5">
               <h3 className="text-sm font-bold mb-3">厂区管理（新增厂区）</h3>
               <form onSubmit={handleCreateFactory} className="space-y-2.5 text-xs">
+                <fieldset disabled={factorySaving} className="space-y-2.5">
                 <div className="grid grid-cols-2 gap-2">
                   <input required maxLength={32} aria-label="厂区编码" placeholder="编码，如 F-A" value={factoryForm.code} onChange={(e) => setFactoryForm({ ...factoryForm, code: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono" />
                   <input required maxLength={64} aria-label="厂区名称" placeholder="厂区名称" value={factoryForm.name} onChange={(e) => setFactoryForm({ ...factoryForm, name: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
                 </div>
                 <input maxLength={128} aria-label="厂区地址" placeholder="厂区地址（选填）" value={factoryForm.address} onChange={(e) => setFactoryForm({ ...factoryForm, address: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
                 {factoryError && <div role="alert" className="text-red-600">{factoryError}</div>}
+                </fieldset>
                 <button type="submit" disabled={factorySaving} className="w-full h-9 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer disabled:opacity-60">
                   {factorySaving ? '保存中...' : '新增厂区'}
                 </button>
@@ -288,11 +319,19 @@ export function UsersPage() {
       </div>
 
       {editingUser && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setEditingUser(null)}>
-          <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={closeEdit}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-user-title"
+            tabIndex={-1}
+            className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === 'Escape' && !editSaving) setEditingUser(null); }}
+          >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">编辑账号 · {editingUser.username}</h3>
-              <button type="button" onClick={() => setEditingUser(null)} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer">关闭</button>
+              <h3 id="edit-user-title" className="text-base font-bold text-slate-900">编辑账号 · {editingUser.username}</h3>
+              <button type="button" onClick={closeEdit} disabled={editSaving} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer disabled:opacity-60">关闭</button>
             </div>
             <form onSubmit={handleEditSave} className="space-y-3 text-xs">
               <div>
@@ -302,11 +341,9 @@ export function UsersPage() {
               <div>
                 <label htmlFor="edit-role" className="block text-slate-600 mb-1">主角色</label>
                 <select id="edit-role" value={editForm.role} onChange={(e) => setEditForm({ ...editForm, role: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-                  <option value="INSPECTOR">一线点检员</option>
-                  <option value="FACTORY_ADMIN">厂区安全管理员</option>
-                  <option value="RECTIFIER">整改专员</option>
-                  <option value="AUDITOR">安全复核员</option>
-                  <option value="SUPER_ADMIN">超级管理员</option>
+                  {assignableRoleOptions(currentUser?.role, editingUser.primaryRole).map((role) => (
+                    <option key={role.value} value={role.value}>{role.label}</option>
+                  ))}
                 </select>
               </div>
               {editForm.role !== 'SUPER_ADMIN' && (
@@ -324,7 +361,7 @@ export function UsersPage() {
               )}
               <div>
                 <label htmlFor="edit-password" className="block text-slate-600 mb-1">重置密码（留空则不修改）</label>
-                <input id="edit-password" type="password" autoComplete="new-password" minLength={6} value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} placeholder="新密码至少 6 位" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                <input id="edit-password" type="password" autoComplete="new-password" minLength={6} maxLength={128} value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} placeholder="新密码至少 6 位" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
               </div>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input type="checkbox" checked={editForm.isActive} onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })} />
@@ -332,7 +369,7 @@ export function UsersPage() {
               </label>
               {editError && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{editError}</div>}
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setEditingUser(null)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">取消</button>
+                <button type="button" onClick={closeEdit} disabled={editSaving} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer disabled:opacity-60">取消</button>
                 <button type="submit" disabled={editSaving} className="h-9 px-4 rounded-lg fp-primary-bg text-white font-semibold cursor-pointer disabled:opacity-60">
                   {editSaving ? '保存中...' : '保存修改'}
                 </button>

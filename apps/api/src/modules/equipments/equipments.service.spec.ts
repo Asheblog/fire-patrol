@@ -50,4 +50,15 @@ describe('EquipmentsService factory-safe import/export and validation', () => {
     await expect(service.update(admin, 5, { expiryDate: 'not-a-date' })).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.equipment.update).not.toHaveBeenCalled();
   });
+
+  it('rejects blank names/locations and expiry before production when editing equipment', async () => {
+    const prisma = {
+      equipment: { findUnique: jest.fn().mockResolvedValue({ id: 5, factoryId: 2, productionDate: new Date('2023-06-01') }), update: jest.fn() },
+    };
+    const service = new EquipmentsService(prisma as never);
+    await expect(service.update(admin, 5, { name: '   ' })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.update(admin, 5, { locationText: ' ' })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.update(admin, 5, { expiryDate: '2023-05-31' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.equipment.update).not.toHaveBeenCalled();
+  });
 });

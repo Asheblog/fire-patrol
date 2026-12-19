@@ -57,13 +57,14 @@ export function DashboardPage() {
   }, [factoryId]);
 
   const kpis = data?.kpis;
+  const hasTrend = data?.monthlyTrend.some((month) => month.inspections > 0) ?? false;
 
   return (
     <AppLayout
       title="安全管理总览"
       subtitle={`首页 / 总览看板 · ${new Date().toLocaleDateString('zh-CN')} 实时数据`}
       searchPlaceholder="搜索器材编号 / 位置..."
-      onSearch={(q) => navigate(q.trim() ? `/equipments?q=${encodeURIComponent(q.trim())}` : '/equipments')}
+      onSearchSubmit={(q) => navigate(q.trim() ? `/equipments?q=${encodeURIComponent(q.trim())}` : '/equipments')}
       actions={
         <>
           <button
@@ -130,12 +131,16 @@ export function DashboardPage() {
         <div className="xl:col-span-8 bg-white rounded-xl border border-slate-200 p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-[15px] font-bold text-slate-900">近6月巡检点检趋势与完成率</h2>
-            <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-              {data?.monthlyTrend?.length ? `${data.monthlyTrend[data.monthlyTrend.length - 1].month} 趋势已更新` : '实时汇总'}
+            <span className="px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap bg-blue-50 text-blue-700 border border-blue-200">
+              {hasTrend && data ? `${data.monthlyTrend[data.monthlyTrend.length - 1].month} 趋势已更新` : '实时汇总'}
             </span>
           </div>
           <div className="h-[220px] relative">
-            {!loading && data && (data.monthlyTrend || []).length === 0 ? (
+            {loading ? (
+              <div className="h-full flex items-center justify-center text-xs text-slate-500">正在加载趋势数据...</div>
+            ) : error ? (
+              <div className="h-full flex items-center justify-center text-xs text-slate-500">趋势加载失败，请点击上方重试</div>
+            ) : !hasTrend ? (
               <div className="h-full flex flex-col items-center justify-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
                 <span>近 6 个月暂无点检趋势数据</span>
                 <span className="text-[11px] mt-1">完成移动端或小程序首次点检后，将自动生成统计图表</span>

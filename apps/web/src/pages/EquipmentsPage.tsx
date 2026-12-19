@@ -8,6 +8,35 @@ import { hasPermission } from '@/lib/access';
 import { getErrorMessage } from '@/lib/errors';
 import { buildEquipmentCreatePayload, defaultEquipmentDates } from '@/lib/equipment';
 
+interface EquipmentUpdateForm {
+  name: string;
+  locationText: string;
+  specifications: string;
+  status: string;
+  expiryDate: string;
+}
+
+function buildEquipmentUpdatePayload(form: EquipmentUpdateForm, original: EquipmentRow) {
+  const name = form.name.trim();
+  const locationText = form.locationText.trim();
+  if (!name) throw new Error('请填写器材名称');
+  if (!locationText) throw new Error('请填写具体位置');
+  if (form.expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(form.expiryDate)) {
+    throw new Error('请填写有效的截止日期');
+  }
+  const productionDate = original.productionDate?.slice(0, 10);
+  if (form.expiryDate && productionDate && form.expiryDate < productionDate) {
+    throw new Error('有效截止日不能早于生产日期');
+  }
+  return {
+    name,
+    locationText,
+    specifications: form.specifications.trim(),
+    status: form.status,
+    ...(form.expiryDate ? { expiryDate: form.expiryDate } : {}),
+  };
+}
+
 function formatDate(value: string) {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? '-' : d.toLocaleDateString('zh-CN');
@@ -21,6 +50,7 @@ interface EquipmentRow {
   specifications?: string;
   status: string;
   expiryDate: string;
+  productionDate?: string;
   lastInspectedAt?: string;
   equipmentType?: { id: number; name: string };
   factory?: { id: number; name: string };
@@ -29,12 +59,13 @@ interface EquipmentRow {
 export function EquipmentsPage() {
   const { factoryId, user } = useAuthStore();
   const { branding } = useBranding();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlQ = searchParams.get('q') || '';
   const canWrite = hasPermission(user, 'equipment:write');
   const [items, setItems] = useState<EquipmentRow[]>([]);
   const [types, setTypes] = useState<Array<{ id: number; name: string }>>([]);
   const [factories, setFactories] = useState<Array<{ id: number; name: string }>>([]);
-  const [q, setQ] = useState(() => searchParams.get('q') || '');
+  const [q, setQ] = useState(urlQ);
   const [statusFilter, setStatusFilter] = useState('');
   const [selected, setSelected] = useState<EquipmentRow | null>(null);
   const [qrMap, setQrMap] = useState<Record<string, { qrContent: string; dataUrl: string }>>({});
@@ -57,7 +88,7 @@ export function EquipmentsPage() {
   const [exporting, setExporting] = useState(false);
   const requestIdRef = useRef(0);
 
-  const load = () => {
+  const load = (queryQ = urlQ) => {
     const reqId = ++requestIdRef.current;
     setLoading(true);
     setError('');
@@ -65,7 +96,7 @@ export function EquipmentsPage() {
       .get('/api/equipments', {
         params: {
           ...(factoryId ? { factoryId } : {}),
-          ...(q.trim() ? { q: q.trim() } : {}),
+          ...(queryQ.trim() ? { q: queryQ.trim() } : {}),
           ...(statusFilter ? { status: statusFilter } : {}),
           pageSize: 100,
         },
@@ -81,14 +112,34 @@ export function EquipmentsPage() {
   };
 
   useEffect(() => {
-    setSelected(null);
-    load();
-  }, [factoryId, statusFilter]);
+    setQ(urlQ);
+  }, [urlQ]);
 
   useEffect(() => {
-    const timer = window.setTimeout(load, 300);
-    return () => window.clearTimeout(timer);
-  }, [q]);
+    setSelected(null);
+    load(urlQ);
+  }, [factoryId, statusFilter, urlQ]);
+
+  const applySearch = (nextValue = q) => {
+    const next = nextValue.trim();
+    if (next === urlQ.trim()) {
+      setQ(next);
+      load(next);
+      return;
+    }
+    setSearchParams(next ? { q: next } : {}, { replace: true });
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    applySearch();
+  };
+
+  const clearSearch = () => {
+    setQ('');
+    if (urlQ) setSearchParams({}, { replace: true });
+    else load('');
+  };
 
   useEffect(() => {
     Promise.all([api.get('/api/equipment-types'), api.get('/api/factories')])
@@ -158,15 +209,16 @@ export function EquipmentsPage() {
     e.preventDefault();
     if (!editing) return;
     setEditError('');
+    let payload: ReturnType<typeof buildEquipmentUpdatePayload>;
+    try {
+      payload = buildEquipmentUpdatePayload(editForm, editing);
+    } catch (validationErr) {
+      setEditError(getErrorMessage(validationErr, '请检查填写内容'));
+      return;
+    }
     setEditSaving(true);
     try {
-      await api.put(`/api/equipments/${editing.id}`, {
-        name: editForm.name.trim(),
-        locationText: editForm.locationText.trim(),
-        specifications: editForm.specifications.trim(),
-        status: editForm.status,
-        ...(editForm.expiryDate ? { expiryDate: editForm.expiryDate } : {}),
-      });
+      await api.put(`/api/equipments/${editing.id}`, payload);
       setMsg(`器材 ${editing.code} 已更新`);
       setEditing(null);
       load();
@@ -178,7 +230,7 @@ export function EquipmentsPage() {
   };
 
   const handleDelete = async (eq: EquipmentRow) => {
-    if (!window.confirm(`确认删除器材 ${eq.code} (${eq.name}) 吗？删除后不可恢复。`)) return;
+    if (!window.confirm(`确认删除器材 ${eq.code} (${eq.name}) 吗？如存在关联点检/隐患/任务记录则不能永久删除，可将状态改为「已报废」保留历史记录。`)) return;
     setDeletingId(eq.id);
     setError('');
     setMsg('');
@@ -255,8 +307,6 @@ export function EquipmentsPage() {
     <AppLayout
       title="器材台账与统一二维码"
       subtitle="器材管理 / 全生命周期台账、批量标签打印与一码通扫"
-      searchPlaceholder="搜索编号、名称或位置..."
-      onSearch={setQ}
       actions={
         <>
           {canWrite && (
@@ -264,7 +314,7 @@ export function EquipmentsPage() {
               {importing ? '导入中...' : 'Excel 导入'}
               <input
                 type="file"
-                accept=".xlsx,.xls"
+                accept=".xlsx"
                 disabled={importing}
                 className="hidden"
                 onChange={(e) => { const file = e.target.files?.[0]; if (file) { void handleImportExcel(file); e.target.value = ''; } }}
@@ -288,6 +338,23 @@ export function EquipmentsPage() {
 
       {/* Filter Bar */}
       <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-2 no-print">
+        <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+          <input
+            aria-label="搜索器材"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="搜索编号、名称或位置..."
+            className="h-9 w-56 px-3 rounded-lg border border-slate-200 bg-slate-50 text-xs"
+          />
+          <button type="submit" className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
+            搜索
+          </button>
+          {(q || urlQ) && (
+            <button type="button" onClick={clearSearch} className="h-9 px-3 rounded-lg text-xs text-slate-500 hover:text-slate-800 cursor-pointer">
+              清空
+            </button>
+          )}
+        </form>
         <select
           aria-label="按状态筛选器材"
           value={statusFilter}
@@ -301,7 +368,7 @@ export function EquipmentsPage() {
           <option value="EXPIRED">已到期</option>
           <option value="SCRAPPED">已报废</option>
         </select>
-        <button type="button" onClick={load} disabled={loading} className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
+        <button type="button" onClick={() => applySearch()} disabled={loading} className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
           查询
         </button>
         <span className="ml-auto text-xs text-slate-500">共 {items.length} 台器材</span>
