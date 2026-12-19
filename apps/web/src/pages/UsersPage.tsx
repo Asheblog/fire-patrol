@@ -16,6 +16,14 @@ interface UserRow {
   factoryAssignments?: Array<{ factory: { id: number; name: string } }>;
 }
 
+const ROLE_LABELS: Record<string, string> = {
+  SUPER_ADMIN: '超级管理员',
+  FACTORY_ADMIN: '厂区管理员',
+  INSPECTOR: '点检员',
+  RECTIFIER: '整改专员',
+  AUDITOR: '复核员',
+};
+
 export function UsersPage() {
   const { user: currentUser } = useAuthStore();
   const [users, setUsers] = useState<UserRow[]>([]);
@@ -29,7 +37,19 @@ export function UsersPage() {
   const emptyForm = { username: '', password: '', fullName: '', role: 'INSPECTOR', factoryIds: [] as number[] };
   const [form, setForm] = useState(emptyForm);
   const canWrite = hasPermission(currentUser, 'user:write');
+  const canWriteFactory = hasPermission(currentUser, 'factory:write');
   const canReadLogs = hasPermission(currentUser, 'audit:read');
+
+  // 编辑用户弹窗
+  const [editingUser, setEditingUser] = useState<UserRow | null>(null);
+  const [editForm, setEditForm] = useState({ fullName: '', role: 'INSPECTOR', isActive: true, password: '', factoryIds: [] as number[] });
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+
+  // 新增厂区表单
+  const [factoryForm, setFactoryForm] = useState({ code: '', name: '', address: '' });
+  const [factorySaving, setFactorySaving] = useState(false);
+  const [factoryError, setFactoryError] = useState('');
 
   const load = () => {
     setLoading(true);
@@ -75,6 +95,73 @@ export function UsersPage() {
     }
   };
 
+  const openEdit = (u: UserRow) => {
+    setEditingUser(u);
+    setEditError('');
+    setEditForm({
+      fullName: u.fullName,
+      role: u.primaryRole,
+      isActive: u.isActive,
+      password: '',
+      factoryIds: (u.factoryAssignments || []).map((a) => a.factory.id),
+    });
+  };
+
+  const handleEditSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setEditError('');
+    if (editForm.password && editForm.password.length < 6) {
+      setEditError('重置密码长度不能少于 6 位');
+      return;
+    }
+    setEditSaving(true);
+    try {
+      const payload: Record<string, unknown> = {
+        fullName: editForm.fullName.trim(),
+        role: editForm.role,
+        isActive: editForm.isActive,
+      };
+      if (editForm.role !== 'SUPER_ADMIN') {
+        payload.factoryIds = editForm.factoryIds;
+      }
+      if (editForm.password) payload.password = editForm.password;
+      await api.put(`/api/users/${editingUser.id}`, payload);
+      setMsg(`账号 ${editingUser.username} 已更新${editForm.password ? '（密码已重置）' : ''}`);
+      setEditingUser(null);
+      load();
+    } catch (err) {
+      setEditError(getErrorMessage(err, '保存失败，请重试'));
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleCreateFactory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFactoryError('');
+    setMsg('');
+    if (!factoryForm.code.trim() || !factoryForm.name.trim()) {
+      setFactoryError('厂区编码与名称必填');
+      return;
+    }
+    setFactorySaving(true);
+    try {
+      await api.post('/api/factories', {
+        code: factoryForm.code.trim().toUpperCase(),
+        name: factoryForm.name.trim(),
+        address: factoryForm.address.trim() || undefined,
+      });
+      setMsg(`厂区「${factoryForm.name.trim()}」创建成功`);
+      setFactoryForm({ code: '', name: '', address: '' });
+      load();
+    } catch (err) {
+      setFactoryError(getErrorMessage(err, '厂区创建失败，请重试'));
+    } finally {
+      setFactorySaving(false);
+    }
+  };
+
   return (
     <AppLayout title="用户权限与审计日志" subtitle="统一 RBAC 角色管理 · 厂区归属配置 · 操作审计追溯">
       {msg && <div role="status" aria-live="polite" className="px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-700">{msg}</div>}
@@ -84,36 +171,50 @@ export function UsersPage() {
         <div className="xl:col-span-8 bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="p-4 border-b border-slate-200 font-bold text-sm">系统用户 ({users.length})</div>
           <div className="overflow-x-auto">
-          <table className="w-full min-w-[520px] text-left text-xs">
-            <thead>
-              <tr className="bg-slate-50 text-slate-500">
-                <th className="py-2.5 px-4">工号</th>
-                <th className="py-2.5 px-4">姓名</th>
-                <th className="py-2.5 px-4">主角色</th>
-                <th className="py-2.5 px-4">所属厂区</th>
-                <th className="py-2.5 px-4">状态</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr><td colSpan={5} className="py-8 text-center text-slate-400">正在加载用户...</td></tr>
-              ) : users.length === 0 ? (
-                <tr><td colSpan={5} className="py-8 text-center text-slate-400">暂无用户</td></tr>
-              ) : users.map((u) => (
-                <tr key={u.id}>
-                  <td className="py-3 px-4 font-mono font-semibold">{u.username}</td>
-                  <td className="py-3 px-4">{u.fullName}</td>
-                  <td className="py-2 px-4">
-                    <span className="px-2 py-0.5 rounded-full text-[11px] bg-blue-50 text-blue-700 font-medium">{u.primaryRole}</span>
-                  </td>
-                  <td className="py-3 px-4 text-slate-500">
-                    {u.factoryAssignments?.map((a) => a.factory.name).join('、') || '全部厂区'}
-                  </td>
-                  <td className="py-3 px-4">{u.isActive ? '正常' : '停用'}</td>
+            <table className="w-full min-w-[640px] text-left text-xs">
+              <thead>
+                <tr className="bg-slate-50 text-slate-500">
+                  <th className="py-2.5 px-4 text-left">工号</th>
+                  <th className="py-2.5 px-4 text-left">姓名</th>
+                  <th className="py-2.5 px-4 text-left">主角色</th>
+                  <th className="py-2.5 px-4 text-left">所属厂区</th>
+                  <th className="py-2.5 px-4 text-left">状态</th>
+                  {canWrite && <th className="py-2.5 px-4 text-left">操作</th>}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading ? (
+                  <tr><td colSpan={canWrite ? 6 : 5} className="py-8 text-center text-slate-400">正在加载用户...</td></tr>
+                ) : users.length === 0 ? (
+                  <tr><td colSpan={canWrite ? 6 : 5} className="py-8 text-center text-slate-400">暂无用户</td></tr>
+                ) : users.map((u) => (
+                  <tr key={u.id} className="hover:bg-slate-50">
+                    <td className="py-3 px-4 font-mono font-semibold whitespace-nowrap">{u.username}</td>
+                    <td className="py-3 px-4 whitespace-nowrap">{u.fullName}</td>
+                    <td className="py-3 px-4">
+                      <span className="inline-block whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] bg-blue-50 text-blue-700 font-medium">
+                        {ROLE_LABELS[u.primaryRole] || u.primaryRole}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-slate-500">
+                      {u.factoryAssignments?.map((a) => a.factory.name).join('、') || '全部厂区'}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-medium ${u.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                        {u.isActive ? '正常' : '停用'}
+                      </span>
+                    </td>
+                    {canWrite && (
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <button type="button" onClick={() => openEdit(u)} className="fp-primary-text font-medium hover:underline cursor-pointer">
+                          编辑 / 重置密码
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
 
@@ -124,7 +225,7 @@ export function UsersPage() {
               <input required autoComplete="off" aria-label="工号或用户名" placeholder="工号 / 用户名" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
               <input required aria-label="姓名" placeholder="姓名" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
               <input required type="password" autoComplete="new-password" minLength={6} aria-label="初始密码" placeholder="初始密码 (至少6位)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
-              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+              <select aria-label="角色选择" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
                 <option value="INSPECTOR">一线点检员</option>
                 <option value="FACTORY_ADMIN">厂区安全管理员</option>
                 <option value="RECTIFIER">整改专员</option>
@@ -150,6 +251,23 @@ export function UsersPage() {
             </form>
           </div>}
 
+          {canWriteFactory && (
+            <div className="bg-white rounded-xl border border-slate-200 p-5">
+              <h3 className="text-sm font-bold mb-3">厂区管理（新增厂区）</h3>
+              <form onSubmit={handleCreateFactory} className="space-y-2.5 text-xs">
+                <div className="grid grid-cols-2 gap-2">
+                  <input required maxLength={32} aria-label="厂区编码" placeholder="编码，如 F-A" value={factoryForm.code} onChange={(e) => setFactoryForm({ ...factoryForm, code: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono" />
+                  <input required maxLength={64} aria-label="厂区名称" placeholder="厂区名称" value={factoryForm.name} onChange={(e) => setFactoryForm({ ...factoryForm, name: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                </div>
+                <input maxLength={128} aria-label="厂区地址" placeholder="厂区地址（选填）" value={factoryForm.address} onChange={(e) => setFactoryForm({ ...factoryForm, address: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                {factoryError && <div role="alert" className="text-red-600">{factoryError}</div>}
+                <button type="submit" disabled={factorySaving} className="w-full h-9 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer disabled:opacity-60">
+                  {factorySaving ? '保存中...' : '新增厂区'}
+                </button>
+              </form>
+            </div>
+          )}
+
           <div className="bg-white rounded-xl border border-slate-200 p-5 max-h-72 overflow-y-auto">
             <h3 className="text-sm font-bold mb-2">最近审计日志</h3>
             <div className="space-y-2 text-[11px] text-slate-600">
@@ -168,6 +286,61 @@ export function UsersPage() {
           </div>
         </div>
       </div>
+
+      {editingUser && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setEditingUser(null)}>
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">编辑账号 · {editingUser.username}</h3>
+              <button type="button" onClick={() => setEditingUser(null)} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer">关闭</button>
+            </div>
+            <form onSubmit={handleEditSave} className="space-y-3 text-xs">
+              <div>
+                <label htmlFor="edit-fullName" className="block text-slate-600 mb-1">姓名 *</label>
+                <input id="edit-fullName" required value={editForm.fullName} onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+              </div>
+              <div>
+                <label htmlFor="edit-role" className="block text-slate-600 mb-1">主角色</label>
+                <select id="edit-role" value={editForm.role} onChange={(e) => setEditForm({ ...editForm, role: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
+                  <option value="INSPECTOR">一线点检员</option>
+                  <option value="FACTORY_ADMIN">厂区安全管理员</option>
+                  <option value="RECTIFIER">整改专员</option>
+                  <option value="AUDITOR">安全复核员</option>
+                  <option value="SUPER_ADMIN">超级管理员</option>
+                </select>
+              </div>
+              {editForm.role !== 'SUPER_ADMIN' && (
+                <fieldset>
+                  <legend className="text-slate-600 mb-1">所属厂区</legend>
+                  <div className="space-y-1.5 p-2 rounded-lg border border-slate-200 bg-slate-50 max-h-28 overflow-y-auto">
+                    {factories.map((f) => (
+                      <label key={f.id} className="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" checked={editForm.factoryIds.includes(f.id)} onChange={(e) => setEditForm({ ...editForm, factoryIds: e.target.checked ? [...editForm.factoryIds, f.id] : editForm.factoryIds.filter((id) => id !== f.id) })} />
+                        <span>{f.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+              <div>
+                <label htmlFor="edit-password" className="block text-slate-600 mb-1">重置密码（留空则不修改）</label>
+                <input id="edit-password" type="password" autoComplete="new-password" minLength={6} value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} placeholder="新密码至少 6 位" className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={editForm.isActive} onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })} />
+                <span>账号启用</span>
+              </label>
+              {editError && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{editError}</div>}
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditingUser(null)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">取消</button>
+                <button type="submit" disabled={editSaving} className="h-9 px-4 rounded-lg fp-primary-bg text-white font-semibold cursor-pointer disabled:opacity-60">
+                  {editSaving ? '保存中...' : '保存修改'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </AppLayout>
   );
 }

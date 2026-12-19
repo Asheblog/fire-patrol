@@ -127,7 +127,7 @@ export function BrandingPage() {
                   className="w-full h-10 px-3 rounded-lg bg-slate-50 border border-slate-300 font-mono"
                 />
               </div>
-              <div>
+              <div className="md:col-span-2">
                 <label htmlFor="copyrightText" className="block font-medium text-slate-600 mb-1">页脚版权声明</label>
                 <input
                   id="copyrightText"

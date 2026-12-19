@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuthStore } from '@/stores/auth';
 import { useBranding } from '@/providers/BrandingProvider';
@@ -28,15 +29,23 @@ interface EquipmentRow {
 export function EquipmentsPage() {
   const { factoryId, user } = useAuthStore();
   const { branding } = useBranding();
+  const [searchParams] = useSearchParams();
   const canWrite = hasPermission(user, 'equipment:write');
   const [items, setItems] = useState<EquipmentRow[]>([]);
   const [types, setTypes] = useState<Array<{ id: number; name: string }>>([]);
   const [factories, setFactories] = useState<Array<{ id: number; name: string }>>([]);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => searchParams.get('q') || '');
   const [statusFilter, setStatusFilter] = useState('');
   const [selected, setSelected] = useState<EquipmentRow | null>(null);
   const [qrMap, setQrMap] = useState<Record<string, { qrContent: string; dataUrl: string }>>({});
   const [showModal, setShowModal] = useState(false);
+  const [modalError, setModalError] = useState('');
+  const [editing, setEditing] = useState<EquipmentRow | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', locationText: '', specifications: '', status: 'NORMAL', expiryDate: '' });
+  const [editError, setEditError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const initialDates = defaultEquipmentDates();
   const emptyForm = { code: '', name: '', typeId: '', factoryId: '', locationText: '', specifications: '', ...initialDates };
   const [form, setForm] = useState(emptyForm);
@@ -77,7 +86,6 @@ export function EquipmentsPage() {
   }, [factoryId, statusFilter]);
 
   useEffect(() => {
-    if (!q.trim()) return;
     const timer = window.setTimeout(load, 300);
     return () => window.clearTimeout(timer);
   }, [q]);
@@ -109,27 +117,99 @@ export function EquipmentsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError('');
     setError('');
     setMsg('');
     let payload: ReturnType<typeof buildEquipmentCreatePayload>;
     try {
       payload = buildEquipmentCreatePayload(form);
     } catch (validationErr) {
-      setError(getErrorMessage(validationErr, '请检查填写内容'));
+      setModalError(getErrorMessage(validationErr, '请检查填写内容'));
       return;
     }
     setCreating(true);
     try {
       await api.post('/api/equipments', payload);
       setShowModal(false);
+      setModalError('');
       setForm({ ...emptyForm, typeId: payload.typeId ? String(payload.typeId) : '', factoryId: payload.factoryId ? String(payload.factoryId) : '' });
       setMsg('器材新增成功');
       load();
     } catch (err) {
-      setShowModal(false);
-      setError(getErrorMessage(err, '新增失败，请重试'));
+      setModalError(getErrorMessage(err, '新增失败，请重试'));
     } finally {
       setCreating(false);
+    }
+  };
+
+  const openEdit = (eq: EquipmentRow) => {
+    setEditing(eq);
+    setEditError('');
+    setEditForm({
+      name: eq.name,
+      locationText: eq.locationText,
+      specifications: eq.specifications || '',
+      status: eq.status,
+      expiryDate: eq.expiryDate ? eq.expiryDate.slice(0, 10) : '',
+    });
+  };
+
+  const handleEditSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    setEditError('');
+    setEditSaving(true);
+    try {
+      await api.put(`/api/equipments/${editing.id}`, {
+        name: editForm.name.trim(),
+        locationText: editForm.locationText.trim(),
+        specifications: editForm.specifications.trim(),
+        status: editForm.status,
+        ...(editForm.expiryDate ? { expiryDate: editForm.expiryDate } : {}),
+      });
+      setMsg(`器材 ${editing.code} 已更新`);
+      setEditing(null);
+      load();
+    } catch (err) {
+      setEditError(getErrorMessage(err, '保存失败，请重试'));
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleDelete = async (eq: EquipmentRow) => {
+    if (!window.confirm(`确认删除器材 ${eq.code} (${eq.name}) 吗？删除后不可恢复。`)) return;
+    setDeletingId(eq.id);
+    setError('');
+    setMsg('');
+    try {
+      await api.delete(`/api/equipments/${eq.id}`);
+      setMsg(`器材 ${eq.code} 已删除`);
+      if (selected?.id === eq.id) setSelected(null);
+      load();
+    } catch (err) {
+      setError(getErrorMessage(err, '删除失败，请重试'));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleImportExcel = async (file: File) => {
+    setImporting(true);
+    setError('');
+    setMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const r = await api.post('/api/equipments/import/excel', fd);
+      const created = r.data?.created ?? 0;
+      const errs: string[] = Array.isArray(r.data?.errors) ? r.data.errors : [];
+      setMsg(`Excel 导入完成：成功处理 ${created} 条${errs.length ? `，跳过 ${errs.length} 条（${errs.slice(0, 2).join('；')}）` : ''}`);
+      load();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Excel 导入失败，请检查模板格式（第1列编号、第2列名称、第3列"厂区名 · 位置"、第4列规格）'));
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -179,11 +259,23 @@ export function EquipmentsPage() {
       onSearch={setQ}
       actions={
         <>
+          {canWrite && (
+            <label className={`h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center cursor-pointer ${importing ? 'opacity-60' : ''}`}>
+              {importing ? '导入中...' : 'Excel 导入'}
+              <input
+                type="file"
+                accept=".xlsx,.xls"
+                disabled={importing}
+                className="hidden"
+                onChange={(e) => { const file = e.target.files?.[0]; if (file) { void handleImportExcel(file); e.target.value = ''; } }}
+              />
+            </label>
+          )}
           <button disabled={exporting} onClick={exportExcel} className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-60">
             {exporting ? '导出中...' : 'Excel 导出'}
           </button>
           {canWrite && <button
-            onClick={() => setShowModal(true)}
+            onClick={() => { setModalError(''); setShowModal(true); }}
             className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium hover:opacity-95 cursor-pointer"
           >
             + 新增器材
@@ -197,9 +289,10 @@ export function EquipmentsPage() {
       {/* Filter Bar */}
       <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-2 no-print">
         <select
+          aria-label="按状态筛选器材"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 text-xs"
+          className="h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-slate-50 text-xs"
         >
           <option value="">全部状态</option>
           <option value="NORMAL">正常</option>
@@ -208,7 +301,7 @@ export function EquipmentsPage() {
           <option value="EXPIRED">已到期</option>
           <option value="SCRAPPED">已报废</option>
         </select>
-        <button type="button" onClick={load} disabled={loading} className="h-8 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
+        <button type="button" onClick={load} disabled={loading} className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
           查询
         </button>
         <span className="ml-auto text-xs text-slate-500">共 {items.length} 台器材</span>
@@ -221,18 +314,19 @@ export function EquipmentsPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
-                  <th className="py-3 px-3">器材编号 / 名称</th>
-                  <th className="py-3 px-3">类型</th>
-                  <th className="py-3 px-3">厂区 / 位置</th>
-                  <th className="py-3 px-3">状态</th>
-                  <th className="py-3 px-3">有效期</th>
+                  <th className="py-3 px-3 text-left">器材编号 / 名称</th>
+                  <th className="py-3 px-3 text-left">类型</th>
+                  <th className="py-3 px-3 text-left">厂区 / 位置</th>
+                  <th className="py-3 px-3 text-left">状态</th>
+                  <th className="py-3 px-3 text-left">有效期</th>
+                  {canWrite && <th className="py-3 px-3 text-left">操作</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
-                  <tr><td colSpan={5} className="py-10 text-center text-slate-400">正在加载器材台账...</td></tr>
+                  <tr><td colSpan={canWrite ? 6 : 5} className="py-10 text-center text-slate-400">正在加载器材台账...</td></tr>
                 ) : items.length === 0 ? (
-                  <tr><td colSpan={5} className="py-10 text-center text-slate-400">暂无符合条件的器材</td></tr>
+                  <tr><td colSpan={canWrite ? 6 : 5} className="py-10 text-center text-slate-400">暂无符合条件的器材</td></tr>
                 ) : items.map((eq) => {
                   const isSel = selected?.id === eq.id;
                   return (
@@ -242,14 +336,14 @@ export function EquipmentsPage() {
                       className={`cursor-pointer ${isSel ? 'bg-blue-50/70' : 'hover:bg-slate-50'}`}
                     >
                       <td className="py-3 px-3">
-                        <div className="font-mono font-bold text-slate-900">{eq.code}</div>
+                        <div className="font-mono font-bold text-slate-900 whitespace-nowrap">{eq.code}</div>
                         <div className="text-[11px] text-slate-500">{eq.name}</div>
                       </td>
-                      <td className="py-3 px-3 text-slate-700">{eq.equipmentType?.name || '-'}</td>
+                      <td className="py-3 px-3 text-slate-700 whitespace-nowrap">{eq.equipmentType?.name || '-'}</td>
                       <td className="py-3 px-3 text-slate-600">{eq.locationText}</td>
                       <td className="py-3 px-3">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                          className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-medium ${
                             eq.status === 'ABNORMAL'
                               ? 'bg-red-50 text-red-600'
                               : eq.status === 'NEAR_EXPIRY' || eq.status === 'EXPIRED'
@@ -260,7 +354,19 @@ export function EquipmentsPage() {
                           {eq.status === 'NORMAL' ? '正常' : eq.status === 'ABNORMAL' ? '异常' : eq.status === 'NEAR_EXPIRY' ? '临期' : eq.status === 'EXPIRED' ? '已到期' : '报废'}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-slate-600">{formatDate(eq.expiryDate)}</td>
+                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{formatDate(eq.expiryDate)}</td>
+                      {canWrite && (
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <button type="button" onClick={(e) => { e.stopPropagation(); openEdit(eq); }} className="fp-primary-text font-medium hover:underline cursor-pointer">
+                              编辑
+                            </button>
+                            <button type="button" disabled={deletingId === eq.id} onClick={(e) => { e.stopPropagation(); void handleDelete(eq); }} className="text-red-600 font-medium hover:underline cursor-pointer disabled:opacity-50">
+                              {deletingId === eq.id ? '删除中...' : '删除'}
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -375,7 +481,7 @@ export function EquipmentsPage() {
                 </div>
                 <div>
                   <label htmlFor="eq-type" className="block text-slate-600 mb-1">器材类型 *</label>
-                  <select id="eq-type" required value={form.typeId} onChange={(e) => setForm({ ...form, typeId: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+                  <select id="eq-type" required value={form.typeId} onChange={(e) => setForm({ ...form, typeId: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
                     <option value="">请选择器材类型</option>
                     {types.map((t) => (
                       <option key={t.id} value={t.id}>
@@ -386,7 +492,7 @@ export function EquipmentsPage() {
                 </div>
                 <div>
                   <label htmlFor="eq-factory" className="block text-slate-600 mb-1">所属厂区 *</label>
-                  <select id="eq-factory" required value={form.factoryId} onChange={(e) => setForm({ ...form, factoryId: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+                  <select id="eq-factory" required value={form.factoryId} onChange={(e) => setForm({ ...form, factoryId: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
                     <option value="">请选择所属厂区</option>
                     {factories.map((f) => (
                       <option key={f.id} value={f.id}>
@@ -412,12 +518,64 @@ export function EquipmentsPage() {
                   <input id="eq-expiry" type="date" required value={form.expiryDate} onChange={(e) => setForm({ ...form, expiryDate: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
                 </div>
               </div>
+              {modalError && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{modalError}</div>}
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowModal(false)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">
                   取消
                 </button>
                 <button type="submit" disabled={creating} className="h-9 px-5 rounded-lg fp-primary-bg text-white font-medium cursor-pointer disabled:opacity-60">
                   {creating ? '保存中...' : '保存器材'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Equipment Modal */}
+      {editing && canWrite && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setEditing(null)}>
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">编辑器材 · {editing.code}</h3>
+              <button type="button" onClick={() => setEditing(null)} className="text-slate-400 text-xs cursor-pointer">
+                关闭
+              </button>
+            </div>
+            <form onSubmit={handleEditSave} className="space-y-3 text-xs">
+              <div>
+                <label htmlFor="edit-eq-name" className="block text-slate-600 mb-1">名称 *</label>
+                <input id="edit-eq-name" required maxLength={128} value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+              </div>
+              <div>
+                <label htmlFor="edit-eq-location" className="block text-slate-600 mb-1">具体位置 *</label>
+                <input id="edit-eq-location" required maxLength={255} value={editForm.locationText} onChange={(e) => setEditForm({ ...editForm, locationText: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+              </div>
+              <div>
+                <label htmlFor="edit-eq-spec" className="block text-slate-600 mb-1">规格型号</label>
+                <input id="edit-eq-spec" maxLength={128} value={editForm.specifications} onChange={(e) => setEditForm({ ...editForm, specifications: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="edit-eq-status" className="block text-slate-600 mb-1">状态</label>
+                  <select id="edit-eq-status" value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
+                    <option value="NORMAL">正常</option>
+                    <option value="ABNORMAL">异常</option>
+                    <option value="NEAR_EXPIRY">临期</option>
+                    <option value="EXPIRED">已到期</option>
+                    <option value="SCRAPPED">已报废</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="edit-eq-expiry" className="block text-slate-600 mb-1">有效截止日</label>
+                  <input id="edit-eq-expiry" type="date" value={editForm.expiryDate} onChange={(e) => setEditForm({ ...editForm, expiryDate: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
+                </div>
+              </div>
+              {editError && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{editError}</div>}
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditing(null)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">取消</button>
+                <button type="submit" disabled={editSaving} className="h-9 px-5 rounded-lg fp-primary-bg text-white font-medium cursor-pointer disabled:opacity-60">
+                  {editSaving ? '保存中...' : '保存修改'}
                 </button>
               </div>
             </form>

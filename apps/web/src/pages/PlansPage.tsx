@@ -63,8 +63,7 @@ export function PlansPage() {
       setMsg('巡检计划已创建，可点击「生成本期任务」派发');
       load();
     } catch (err) {
-      setShowModal(false);
-      setError(getErrorMessage(err, '创建失败，请重试'));
+      setFormError(getErrorMessage(err, '创建失败，请重试'));
     } finally {
       setSaving(false);
     }
@@ -114,7 +113,7 @@ export function PlansPage() {
               <div key={p.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="text-[15px] font-bold text-slate-900">{p.name}</div>
-                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${p.isActive ? 'bg-blue-50 text-blue-700' : 'bg-slate-200 text-slate-600'}`}>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap ${p.isActive ? 'bg-blue-50 text-blue-700' : 'bg-slate-200 text-slate-600'}`}>
                     {p.isActive ? '执行中' : '已停用'}
                   </span>
                 </div>
@@ -184,7 +183,7 @@ export function PlansPage() {
               </div>
               <div>
                 <label htmlFor="plan-cycle" className="block text-slate-600 mb-1">周期类型</label>
-                <select id="plan-cycle" value={form.cycleType} onChange={(e) => setForm({ ...form, cycleType: e.target.value })} className="w-full h-9 px-2 rounded-lg border border-slate-200">
+                <select id="plan-cycle" value={form.cycleType} onChange={(e) => setForm({ ...form, cycleType: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
                   <option value="DAILY">每日巡检</option>
                   <option value="WEEKLY">每周巡检</option>
                   <option value="MONTHLY">每月巡检</option>

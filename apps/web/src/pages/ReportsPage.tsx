@@ -134,12 +134,12 @@ export function ReportsPage() {
         <table className="w-full min-w-[640px] text-left text-xs">
           <thead>
             <tr className="bg-slate-50 text-slate-500">
-              <th className="py-2.5 px-4">器材编号</th>
-              <th className="py-2.5 px-4">位置</th>
-              <th className="py-2.5 px-4">结果</th>
-              <th className="py-2.5 px-4">来源端</th>
-              <th className="py-2.5 px-4">点检人</th>
-              <th className="py-2.5 px-4">时间</th>
+              <th className="py-2.5 px-4 text-left">器材编号</th>
+              <th className="py-2.5 px-4 text-left">位置</th>
+              <th className="py-2.5 px-4 text-left">结果</th>
+              <th className="py-2.5 px-4 text-left">来源端</th>
+              <th className="py-2.5 px-4 text-left">点检人</th>
+              <th className="py-2.5 px-4 text-left">时间</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -152,7 +152,7 @@ export function ReportsPage() {
                 <td className="py-3 px-4 font-mono font-bold text-slate-900">{l.equipment?.code}</td>
                 <td className="py-3 px-4 text-slate-600">{l.equipment?.locationText}</td>
                 <td className="py-3 px-4">
-                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${l.overallResult === 'NORMAL' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
+                  <span className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-medium ${l.overallResult === 'NORMAL' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
                     {l.overallResult === 'NORMAL' ? '正常' : '异常'}
                   </span>
                 </td>

@@ -1,0 +1,292 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { AppLayout } from '@/components/layout/AppLayout';
+import { useAuthStore } from '@/stores/auth';
+import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/errors';
+
+interface InspectionRow {
+  id: number;
+  overallResult: string;
+  source: string;
+  description?: string;
+  inspectionTime: string;
+  inspectionImageUrls?: string[];
+  checklistResults?: Array<{ itemName?: string; result?: string; note?: string; numericValue?: number; unit?: string }>;
+  geoMeta?: { distanceMeters?: number; latitude?: number; longitude?: number } | null;
+  fraudFlags?: string[] | null;
+  equipment?: { id: number; code: string; name: string; locationText: string; factory?: { name: string } };
+  inspector?: { id: number; fullName: string; username: string };
+  issue?: { id: number; ticketNo: string; status: string } | null;
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  H5: '移动 H5',
+  MINIPROGRAM: '微信小程序',
+  WEB: 'PC 后台',
+  WEB_MANUAL: 'PC 后台',
+  MANUAL: 'PC 后台',
+};
+
+function formatTime(value: string) {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '-' : d.toLocaleString('zh-CN');
+}
+
+export function InspectionsPage() {
+  const navigate = useNavigate();
+  const { factoryId } = useAuthStore();
+  const [items, setItems] = useState<InspectionRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [resultFilter, setResultFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState<InspectionRow | null>(null);
+  const [detail, setDetail] = useState<InspectionRow | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const requestRef = useRef(0);
+
+  const load = () => {
+    const reqId = ++requestRef.current;
+    setLoading(true);
+    setError('');
+    api
+      .get('/api/inspections', {
+        params: {
+          ...(factoryId ? { factoryId } : {}),
+          ...(resultFilter ? { result: resultFilter } : {}),
+          pageSize: 100,
+        },
+      })
+      .then((r) => {
+        if (reqId !== requestRef.current) return;
+        const list: InspectionRow[] = Array.isArray(r.data?.items) ? r.data.items : [];
+        setItems(list);
+        setTotal(typeof r.data?.total === 'number' ? r.data.total : list.length);
+        setSelected((prev) => (prev ? list.find((i) => i.id === prev.id) ?? list[0] ?? null : list[0] ?? null));
+      })
+      .catch((err) => {
+        if (reqId === requestRef.current) setError(getErrorMessage(err, '点检记录加载失败，请重试'));
+      })
+      .finally(() => {
+        if (reqId === requestRef.current) setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    setSelected(null);
+    setDetail(null);
+    load();
+  }, [factoryId, resultFilter]);
+
+  const openDetail = (row: InspectionRow) => {
+    setSelected(row);
+    setDetail(row);
+    setDetailLoading(true);
+    api
+      .get(`/api/inspections/${row.id}`)
+      .then((r) => setDetail(r.data))
+      .catch(() => undefined)
+      .finally(() => setDetailLoading(false));
+  };
+
+  const activeDetail = detail && selected && detail.id === selected.id ? detail : selected;
+
+  return (
+    <AppLayout
+      title="点检记录与异常核验"
+      subtitle="现场点检流水 · 检查项明细 · 拍照与定位防作弊核验"
+      actions={
+        <button
+          type="button"
+          onClick={load}
+          disabled={loading}
+          className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60"
+        >
+          {loading ? '刷新中...' : '刷新记录'}
+        </button>
+      }
+    >
+      {error && (
+        <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button type="button" onClick={load} className="font-semibold underline cursor-pointer">重试</button>
+        </div>
+      )}
+
+      <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-2">
+        <select
+          aria-label="按点检结果筛选"
+          value={resultFilter}
+          onChange={(e) => setResultFilter(e.target.value)}
+          className="h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-slate-50 text-xs"
+        >
+          <option value="">全部结果</option>
+          <option value="NORMAL">正常</option>
+          <option value="ABNORMAL">异常</option>
+        </select>
+        <button type="button" onClick={load} disabled={loading} className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
+          查询
+        </button>
+        <span className="ml-auto text-xs text-slate-500">共 {total} 条点检记录</span>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="xl:col-span-8 bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-xs">
+              <thead>
+                <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                  <th className="py-3 px-3 text-left">器材编号</th>
+                  <th className="py-3 px-3 text-left">器材与位置</th>
+                  <th className="py-3 px-3 text-left">点检结果</th>
+                  <th className="py-3 px-3 text-left">来源端</th>
+                  <th className="py-3 px-3 text-left">点检人</th>
+                  <th className="py-3 px-3 text-left">点检时间</th>
+                  <th className="py-3 px-3 text-left">关联隐患</th>
+                  <th className="py-3 px-3 text-left">操作</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading ? (
+                  <tr><td colSpan={8} className="py-10 text-center text-slate-400">正在加载点检记录...</td></tr>
+                ) : items.length === 0 ? (
+                  <tr><td colSpan={8} className="py-10 text-center text-slate-400">暂无符合条件的点检记录</td></tr>
+                ) : items.map((row) => {
+                  const isSel = selected?.id === row.id;
+                  return (
+                    <tr
+                      key={row.id}
+                      onClick={() => openDetail(row)}
+                      className={`cursor-pointer ${isSel ? 'bg-blue-50/70' : 'hover:bg-slate-50'}`}
+                    >
+                      <td className="py-3 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">{row.equipment?.code || '-'}</td>
+                      <td className="py-3 px-3">
+                        <div className="font-medium text-slate-800">{row.equipment?.name || '-'}</div>
+                        <div className="text-[11px] text-slate-500">{row.equipment?.locationText || '-'}</div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <span
+                          className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                            row.overallResult === 'NORMAL' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'
+                          }`}
+                        >
+                          {row.overallResult === 'NORMAL' ? '正常' : '异常'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{SOURCE_LABEL[row.source] || row.source}</td>
+                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{row.inspector?.fullName || '-'}</td>
+                      <td className="py-3 px-3 text-slate-500 whitespace-nowrap">{formatTime(row.inspectionTime)}</td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {row.issue ? (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); navigate('/issues'); }}
+                            className="font-mono text-[11px] fp-primary-text font-semibold hover:underline cursor-pointer"
+                          >
+                            {row.issue.ticketNo}
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); openDetail(row); }}
+                          className="fp-primary-text font-medium hover:underline cursor-pointer"
+                        >
+                          查看明细
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="xl:col-span-4 bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[15px] font-bold text-slate-900">点检明细与防作弊校验</h2>
+            {activeDetail && (
+              <span
+                className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                  activeDetail.overallResult === 'NORMAL' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'
+                }`}
+              >
+                {activeDetail.overallResult === 'NORMAL' ? '正常' : '异常'}
+              </span>
+            )}
+          </div>
+
+          {!activeDetail ? (
+            <div className="text-xs text-slate-400 py-12 text-center">请在左侧选择一条点检记录查看明细</div>
+          ) : (
+            <div className="space-y-3 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-mono font-bold text-slate-900">{activeDetail.equipment?.code}</div>
+                <div className="text-slate-700">{activeDetail.equipment?.name} · {activeDetail.equipment?.locationText}</div>
+                <div className="text-[11px] text-slate-500">
+                  点检人：{activeDetail.inspector?.fullName || '-'} · 来源：{SOURCE_LABEL[activeDetail.source] || activeDetail.source}
+                </div>
+                <div className="text-[11px] text-slate-500">时间：{formatTime(activeDetail.inspectionTime)}</div>
+                {detailLoading && <div className="text-[11px] text-blue-600">正在加载完整明细...</div>}
+              </div>
+
+              {activeDetail.description && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-bold text-slate-600 mb-1">现场备注</div>
+                  <div className="text-slate-700">{activeDetail.description}</div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold text-slate-600">检查项结果</div>
+                {(!activeDetail.checklistResults || activeDetail.checklistResults.length === 0) ? (
+                  <div className="text-slate-400">无检查项明细</div>
+                ) : (
+                  activeDetail.checklistResults.map((item, idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-800 truncate">{item.itemName || `项 ${idx + 1}`}</div>
+                        {item.note && <div className="text-[11px] text-slate-500">{item.note}</div>}
+                      </div>
+                      <div className="shrink-0 whitespace-nowrap text-right">
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${item.result === 'NORMAL' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
+                          {item.result === 'NORMAL' ? '正常' : '异常'}
+                        </span>
+                        {typeof item.numericValue === 'number' && (
+                          <div className="text-[11px] text-slate-500 mt-0.5">{item.numericValue}{item.unit || ''}</div>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {activeDetail.fraudFlags && activeDetail.fraudFlags.length > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 space-y-1">
+                  <div className="text-[11px] font-bold">防作弊标记</div>
+                  <div className="text-[11px] break-all">{activeDetail.fraudFlags.join(' / ')}</div>
+                </div>
+              )}
+
+              {activeDetail.inspectionImageUrls && activeDetail.inspectionImageUrls.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-600">现场照片</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {activeDetail.inspectionImageUrls.map((url, index) => (
+                      <img key={`${url}-${index}`} src={url} alt={`点检照片 ${index + 1}`} className="w-full h-28 object-cover rounded-lg border border-slate-200" />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </AppLayout>
+  );
+}

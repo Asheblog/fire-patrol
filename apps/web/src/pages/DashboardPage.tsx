@@ -63,6 +63,7 @@ export function DashboardPage() {
       title="安全管理总览"
       subtitle={`首页 / 总览看板 · ${new Date().toLocaleDateString('zh-CN')} 实时数据`}
       searchPlaceholder="搜索器材编号 / 位置..."
+      onSearch={(q) => navigate(q.trim() ? `/equipments?q=${encodeURIComponent(q.trim())}` : '/equipments')}
       actions={
         <>
           <button
@@ -133,17 +134,24 @@ export function DashboardPage() {
               {data?.monthlyTrend?.length ? `${data.monthlyTrend[data.monthlyTrend.length - 1].month} 趋势已更新` : '实时汇总'}
             </span>
           </div>
-          <div className="h-[220px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data?.monthlyTrend || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
-                <Tooltip />
-                <Bar dataKey="rate" name="完成率%" fill="var(--fp-action-primary, #2563EB)" radius={[6, 6, 0, 0]} maxBarSize={32} />
-                <Bar dataKey="inspections" name="点检次数" fill="#10B981" radius={[6, 6, 0, 0]} maxBarSize={32} />
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="h-[220px] relative">
+            {!loading && data && (data.monthlyTrend || []).length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+                <span>近 6 个月暂无点检趋势数据</span>
+                <span className="text-[11px] mt-1">完成移动端或小程序首次点检后，将自动生成统计图表</span>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data?.monthlyTrend || []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                  <Tooltip />
+                  <Bar dataKey="rate" name="完成率%" fill="var(--fp-action-primary, #2563EB)" radius={[6, 6, 0, 0]} maxBarSize={32} />
+                  <Bar dataKey="inspections" name="点检次数" fill="#10B981" radius={[6, 6, 0, 0]} maxBarSize={32} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
@@ -169,7 +177,7 @@ export function DashboardPage() {
                   onClick={() => navigate('/issues')}
                   className="w-full text-left p-3 rounded-lg bg-slate-50 hover:bg-blue-50/50 cursor-pointer flex items-start gap-2.5"
                 >
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-50 text-red-600 shrink-0">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-50 text-red-600 shrink-0 whitespace-nowrap">
                     {iss.status === 'PENDING_AUDIT' ? '待复核' : iss.severity === 'CRITICAL' ? '紧急' : '待整改'}
                   </span>
                   <div className="min-w-0">
@@ -235,7 +243,7 @@ export function DashboardPage() {
                     <td className="py-3 px-3 text-slate-600">{eq.locationText}</td>
                     <td className="py-3 px-3">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                        className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-medium ${
                           eq.status === 'ABNORMAL'
                             ? 'bg-red-50 text-red-600'
                             : eq.status === 'NEAR_EXPIRY' || eq.status === 'EXPIRED'

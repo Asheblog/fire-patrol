@@ -10,6 +10,7 @@ import {
   Settings,
   ShieldCheck,
   LogOut,
+  KeyRound,
   Bell,
   Search,
   Flame,
@@ -18,6 +19,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useBranding } from '@/providers/BrandingProvider';
 import { api } from '@/lib/api';
 import { hasPermission } from '@/lib/access';
+import { getErrorMessage } from '@/lib/errors';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: '总览看板', icon: LayoutDashboard, perm: 'dashboard:read' },
@@ -52,6 +54,53 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
   const [factories, setFactories] = useState<Array<{ id: number; name: string }>>([]);
   const [pendingIssues, setPendingIssues] = useState(0);
   const [navError, setNavError] = useState('');
+  // 修改密码弹窗状态
+  const [showPwdModal, setShowPwdModal] = useState(false);
+  const [oldPwd, setOldPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdMsg, setPwdMsg] = useState('');
+  const [pwdError, setPwdError] = useState('');
+  const [pwdSaving, setPwdSaving] = useState(false);
+
+  const openPwdModal = () => {
+    setOldPwd('');
+    setNewPwd('');
+    setConfirmPwd('');
+    setPwdMsg('');
+    setPwdError('');
+    setShowPwdModal(true);
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdMsg('');
+    setPwdError('');
+    if (!oldPwd) {
+      setPwdError('请输入原密码');
+      return;
+    }
+    if (newPwd.length < 6) {
+      setPwdError('新密码长度不能少于 6 位');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdError('两次输入的新密码不一致');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await api.post('/api/auth/change-password', { oldPassword: oldPwd, newPassword: newPwd });
+      setPwdMsg('密码修改成功，下次登录请使用新密码');
+      setOldPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+    } catch (err) {
+      setPwdError(getErrorMessage(err, '密码修改失败，请重试'));
+    } finally {
+      setPwdSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (!user) return;
@@ -105,7 +154,7 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
           <select
             value={factoryId ?? ''}
             onChange={(e) => setFactoryId(e.target.value ? Number(e.target.value) : null)}
-            className="mt-1 w-full bg-transparent text-[12px] font-medium text-white outline-none cursor-pointer"
+            className="mt-1 w-full bg-transparent text-[12px] font-medium text-white outline-none cursor-pointer fp-select-dark pl-0 pr-6"
           >
             {user?.role === 'SUPER_ADMIN' && (
               <option value="" className="text-slate-900">
@@ -151,6 +200,15 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
             <div className="text-[13px] font-semibold truncate">{user?.fullName || '加载中...'}</div>
             <div className="text-[11px] text-slate-400 truncate">{user ? roleLabelMap[user.role] : ''}</div>
           </div>
+          <button
+            type="button"
+            onClick={openPwdModal}
+            aria-label="修改密码"
+            title="修改密码"
+            className="text-slate-400 hover:text-white p-2 cursor-pointer"
+          >
+            <KeyRound className="w-4 h-4" />
+          </button>
           <button
             onClick={() => {
               logout();
@@ -220,6 +278,72 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
           </footer>
         )}
       </div>
+
+      {showPwdModal && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 no-print" onClick={() => setShowPwdModal(false)}>
+          <div className="bg-white rounded-2xl w-full max-w-sm p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">修改登录密码</h3>
+              <button type="button" onClick={() => setShowPwdModal(false)} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer">
+                关闭
+              </button>
+            </div>
+            <form onSubmit={handleChangePassword} className="space-y-3 text-xs">
+              <div>
+                <label htmlFor="pwd-old" className="block text-slate-600 mb-1">原密码 *</label>
+                <input
+                  id="pwd-old"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={oldPwd}
+                  onChange={(e) => setOldPwd(e.target.value)}
+                  placeholder="请输入当前密码"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200"
+                />
+              </div>
+              <div>
+                <label htmlFor="pwd-new" className="block text-slate-600 mb-1">新密码 *</label>
+                <input
+                  id="pwd-new"
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  placeholder="至少 6 位字符"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200"
+                />
+              </div>
+              <div>
+                <label htmlFor="pwd-confirm" className="block text-slate-600 mb-1">确认新密码 *</label>
+                <input
+                  id="pwd-confirm"
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={confirmPwd}
+                  onChange={(e) => setConfirmPwd(e.target.value)}
+                  placeholder="请再次输入新密码"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200"
+                />
+              </div>
+              {pwdError && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{pwdError}</div>}
+              {pwdMsg && <div role="status" aria-live="polite" className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700">{pwdMsg}</div>}
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowPwdModal(false)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">
+                  {pwdMsg ? '完成' : '取消'}
+                </button>
+                <button type="submit" disabled={pwdSaving} className="h-9 px-4 rounded-lg fp-primary-bg text-white font-semibold cursor-pointer disabled:opacity-60">
+                  {pwdSaving ? '提交中...' : '确认修改'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

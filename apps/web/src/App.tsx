@@ -12,6 +12,7 @@ import { IssuesPage } from '@/pages/IssuesPage';
 import { PlansPage } from '@/pages/PlansPage';
 import { BrandingPage } from '@/pages/BrandingPage';
 import { ReportsPage } from '@/pages/ReportsPage';
+import { InspectionsPage } from '@/pages/InspectionsPage';
 import { UsersPage } from '@/pages/UsersPage';
 import { MobileDashboard } from '@/pages/mobile/MobileDashboard';
 import { MobileScanPage } from '@/pages/mobile/MobileScanPage';
@@ -90,7 +91,7 @@ export default function App() {
           <Route path="/equipments" element={<RequireAuth><RequirePermission permission="equipment:read"><EquipmentsPage /></RequirePermission></RequireAuth>} />
           <Route path="/issues" element={<RequireAuth><RequirePermission permission="issue:read"><IssuesPage /></RequirePermission></RequireAuth>} />
           <Route path="/plans" element={<RequireAuth><RequirePermission permission="plan:read"><PlansPage /></RequirePermission></RequireAuth>} />
-          <Route path="/inspections" element={<RequireAuth><RequirePermission permission="inspection:read"><ReportsPage /></RequirePermission></RequireAuth>} />
+          <Route path="/inspections" element={<RequireAuth><RequirePermission permission="inspection:read"><InspectionsPage /></RequirePermission></RequireAuth>} />
           <Route path="/reports" element={<RequireAuth><RequirePermission permission="report:read"><ReportsPage /></RequirePermission></RequireAuth>} />
           <Route path="/settings" element={<RequireAuth><RequirePermission permission="branding:read"><BrandingPage /></RequirePermission></RequireAuth>} />
           <Route path="/users" element={<RequireAuth><RequirePermission permission="user:read"><UsersPage /></RequirePermission></RequireAuth>} />
