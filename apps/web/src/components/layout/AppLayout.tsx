@@ -20,6 +20,7 @@ import { useBranding } from '@/providers/BrandingProvider';
 import { api } from '@/lib/api';
 import { hasPermission } from '@/lib/access';
 import { getErrorMessage } from '@/lib/errors';
+import { SelectField } from '@/components/ui/SelectField';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: '总览看板', icon: LayoutDashboard, perm: 'dashboard:read' },
@@ -178,22 +179,17 @@ export function AppLayout({ title, subtitle, actions, searchPlaceholder, onSearc
 
         <div className="mx-3 px-3 py-2 bg-slate-800/80 border border-slate-700 rounded-lg">
           <div className="text-[10px] text-slate-400">当前厂区视图</div>
-          <select
-            value={factoryId ?? ''}
-            onChange={(e) => setFactoryId(e.target.value ? Number(e.target.value) : null)}
-            className="mt-1 w-full bg-transparent text-[12px] font-medium text-white outline-none cursor-pointer fp-select-dark pl-0 pr-6"
-          >
-            {user?.role === 'SUPER_ADMIN' && (
-              <option value="" className="text-slate-900">
-                全部厂区 ({factories.length})
-              </option>
-            )}
-            {factories.map((f) => (
-              <option key={f.id} value={f.id} className="text-slate-900">
-                {f.name}
-              </option>
-            ))}
-          </select>
+          <SelectField
+            variant="dark"
+            ariaLabel="切换厂区视图"
+            className="mt-1"
+            value={factoryId === null ? '' : String(factoryId)}
+            onChange={(v) => setFactoryId(v ? Number(v) : null)}
+            options={[
+              ...(user?.role === 'SUPER_ADMIN' ? [{ value: '', label: `全部厂区 (${factories.length})` }] : []),
+              ...factories.map((f) => ({ value: String(f.id), label: f.name })),
+            ]}
+          />
           {navError && <div className="mt-1 text-[10px] text-amber-300">{navError}</div>}
         </div>
 

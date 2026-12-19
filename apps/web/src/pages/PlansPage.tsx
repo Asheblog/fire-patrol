@@ -5,6 +5,7 @@ import { useBranding } from '@/providers/BrandingProvider';
 import { api } from '@/lib/api';
 import { hasPermission } from '@/lib/access';
 import { getErrorMessage } from '@/lib/errors';
+import { SelectField } from '@/components/ui/SelectField';
 
 interface PlanRow {
   id: number;
@@ -183,13 +184,18 @@ export function PlansPage() {
               </div>
               <div>
                 <label htmlFor="plan-cycle" className="block text-slate-600 mb-1">周期类型</label>
-                <select id="plan-cycle" value={form.cycleType} onChange={(e) => setForm({ ...form, cycleType: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-                  <option value="DAILY">每日巡检</option>
-                  <option value="WEEKLY">每周巡检</option>
-                  <option value="MONTHLY">每月巡检</option>
-                  <option value="QUARTERLY">每季巡检</option>
-                  <option value="SPECIAL">专项排查</option>
-                </select>
+                <SelectField
+                  id="plan-cycle"
+                  value={form.cycleType}
+                  onChange={(cycleType) => setForm({ ...form, cycleType })}
+                  options={[
+                    { value: 'DAILY', label: '每日巡检' },
+                    { value: 'WEEKLY', label: '每周巡检' },
+                    { value: 'MONTHLY', label: '每月巡检' },
+                    { value: 'QUARTERLY', label: '每季巡检' },
+                    { value: 'SPECIAL', label: '专项排查' },
+                  ]}
+                />
               </div>
               <div>
                 <label htmlFor="plan-schedule" className="block text-slate-600 mb-1">排班说明 *</label>

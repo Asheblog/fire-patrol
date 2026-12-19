@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { hasPermission } from '@/lib/access';
 import { getErrorMessage } from '@/lib/errors';
 import { buildRectifyPayload, validateAudit } from '@/lib/issues';
+import { SelectField } from '@/components/ui/SelectField';
 
 function buildQuickIssuePayload(form: { equipmentCode: string; severity: string; description: string }) {
   const equipmentCode = form.equipmentCode.trim();
@@ -234,12 +235,17 @@ export function IssuesPage({ mobile = false }: { mobile?: boolean }) {
           </div>
           <div>
             <label htmlFor="issue-severity" className="block text-slate-600 mb-1">隐患等级</label>
-            <select id="issue-severity" value={reportForm.severity} onChange={(e) => setReportForm({ ...reportForm, severity: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-              <option value="LOW">一般隐患</option>
-              <option value="MEDIUM">中等隐患</option>
-              <option value="HIGH">高危隐患</option>
-              <option value="CRITICAL">紧急隐患</option>
-            </select>
+            <SelectField
+              id="issue-severity"
+              value={reportForm.severity}
+              onChange={(severity) => setReportForm({ ...reportForm, severity })}
+              options={[
+                { value: 'LOW', label: '一般隐患' },
+                { value: 'MEDIUM', label: '中等隐患' },
+                { value: 'HIGH', label: '高危隐患' },
+                { value: 'CRITICAL', label: '紧急隐患' },
+              ]}
+            />
           </div>
           <div>
             <label htmlFor="issue-desc" className="block text-slate-600 mb-1">隐患描述 *</label>
@@ -277,7 +283,7 @@ export function IssuesPage({ mobile = false }: { mobile?: boolean }) {
       {isMobile && error && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700"><div>{error}</div><button type="button" onClick={() => (detail ? loadDetail(detail.id) : load())} className="mt-1 font-semibold underline cursor-pointer">重试</button></div>}
 
       {/* Status Tabs */}
-      {showList && <div className="bg-white rounded-xl border border-slate-200 px-3 flex items-center gap-5 h-12 overflow-x-auto overflow-y-hidden">
+      {showList && <div className={`bg-white rounded-xl border border-slate-200 px-3 flex items-center ${isMobile ? 'gap-3 justify-between h-12 overflow-x-auto overflow-y-hidden' : 'gap-5 h-12 overflow-x-auto overflow-y-hidden'}`}>
         {STATUS_TABS.map((t) => (
           <button
             type="button"
@@ -290,7 +296,7 @@ export function IssuesPage({ mobile = false }: { mobile?: boolean }) {
             {t.label}
           </button>
         ))}
-        {canRectify && (
+        {!isMobile && canRectify && (
           <button
             type="button"
             onClick={() => { setReportError(''); setShowReportModal(true); }}
@@ -304,7 +310,18 @@ export function IssuesPage({ mobile = false }: { mobile?: boolean }) {
       {/* Master-Detail Split */}
       <div className={isMobile ? 'space-y-4' : 'grid grid-cols-1 xl:grid-cols-12 gap-5 items-start'}>
         {showList && <div className={isMobile ? 'bg-white rounded-2xl border border-slate-200 p-4 space-y-3' : 'xl:col-span-4 bg-white rounded-xl border border-slate-200 p-4 space-y-3'}>
-          <div className="text-sm font-bold text-slate-900">隐患队列 ({issues.length})</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-sm font-bold text-slate-900">隐患队列 ({issues.length})</div>
+            {isMobile && canRectify && (
+              <button
+                type="button"
+                onClick={() => { setReportError(''); setShowReportModal(true); }}
+                className="shrink-0 h-8 px-2.5 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer whitespace-nowrap"
+              >
+                + 快速上报隐患
+              </button>
+            )}
+          </div>
           {listLoading ? (
             <div className="text-xs text-slate-400 py-10 text-center">正在加载隐患队列...</div>
           ) : issues.length === 0 ? (

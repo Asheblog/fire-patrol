@@ -4,6 +4,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuthStore } from '@/stores/auth';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/errors';
+import { SelectField } from '@/components/ui/SelectField';
 
 interface InspectionRow {
   id: number;
@@ -108,16 +109,18 @@ export function InspectionsPage() {
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-2">
-        <select
-          aria-label="按点检结果筛选"
+        <SelectField
+          variant="subtle"
+          ariaLabel="按点检结果筛选"
+          className="min-w-[116px]"
           value={resultFilter}
-          onChange={(e) => setResultFilter(e.target.value)}
-          className="h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-slate-50 text-xs"
-        >
-          <option value="">全部结果</option>
-          <option value="NORMAL">正常</option>
-          <option value="ABNORMAL">异常</option>
-        </select>
+          onChange={setResultFilter}
+          options={[
+            { value: '', label: '全部结果' },
+            { value: 'NORMAL', label: '正常' },
+            { value: 'ABNORMAL', label: '异常' },
+          ]}
+        />
         <button type="button" onClick={() => load(1)} disabled={loading} className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
           查询
         </button>
@@ -127,24 +130,23 @@ export function InspectionsPage() {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-8 bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-xs">
+            <table className="w-full min-w-[560px] text-left text-xs">
               <thead>
                 <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
-                  <th className="py-3 px-3 text-left">器材编号</th>
-                  <th className="py-3 px-3 text-left">器材与位置</th>
-                  <th className="py-3 px-3 text-left">点检结果</th>
-                  <th className="py-3 px-3 text-left">来源端</th>
-                  <th className="py-3 px-3 text-left">点检人</th>
-                  <th className="py-3 px-3 text-left">点检时间</th>
-                  <th className="py-3 px-3 text-left">关联隐患</th>
-                  <th className="py-3 px-3 text-left">操作</th>
+                  <th className="py-3 px-2.5 text-left">器材编号 / 位置</th>
+                  <th className="py-3 px-2.5 text-left">点检结果</th>
+                  <th className="py-3 px-2.5 text-left">来源端</th>
+                  <th className="py-3 px-2.5 text-left">点检人</th>
+                  <th className="py-3 px-2.5 text-left">点检时间</th>
+                  <th className="py-3 px-2.5 text-left">关联隐患</th>
+                  <th className="py-3 px-2.5 text-left">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
-                  <tr><td colSpan={8} className="py-10 text-center text-slate-400">正在加载点检记录...</td></tr>
+                  <tr><td colSpan={7} className="py-10 text-center text-slate-400">正在加载点检记录...</td></tr>
                 ) : items.length === 0 ? (
-                  <tr><td colSpan={8} className="py-10 text-center text-slate-400">暂无符合条件的点检记录</td></tr>
+                  <tr><td colSpan={7} className="py-10 text-center text-slate-400">暂无符合条件的点检记录</td></tr>
                 ) : items.map((row) => {
                   const isSel = selected?.id === row.id;
                   return (
@@ -153,12 +155,11 @@ export function InspectionsPage() {
                       onClick={() => setSelected(row)}
                       className={`cursor-pointer ${isSel ? 'bg-blue-50/70' : 'hover:bg-slate-50'}`}
                     >
-                      <td className="py-3 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">{row.equipment?.code || '-'}</td>
-                      <td className="py-3 px-3">
-                        <div className="font-medium text-slate-800">{row.equipment?.name || '-'}</div>
-                        <div className="text-[11px] text-slate-500">{row.equipment?.locationText || '-'}</div>
+                      <td className="py-3 px-2.5">
+                        <div className="font-mono font-bold text-slate-900 whitespace-nowrap">{row.equipment?.code || '-'}</div>
+                        <div className="text-[11px] text-slate-500">{row.equipment?.name || '-'} · {row.equipment?.locationText || '-'}</div>
                       </td>
-                      <td className="py-3 px-3">
+                      <td className="py-3 px-2.5">
                         <span
                           className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-medium ${
                             row.overallResult === 'NORMAL' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'
@@ -167,10 +168,10 @@ export function InspectionsPage() {
                           {row.overallResult === 'NORMAL' ? '正常' : '异常'}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{SOURCE_LABEL[row.source] || row.source}</td>
-                      <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{row.inspector?.fullName || '-'}</td>
-                      <td className="py-3 px-3 text-slate-500 whitespace-nowrap">{formatTime(row.inspectionTime)}</td>
-                      <td className="py-3 px-3 whitespace-nowrap">
+                      <td className="py-3 px-2.5 text-slate-600 whitespace-nowrap">{SOURCE_LABEL[row.source] || row.source}</td>
+                      <td className="py-3 px-2.5 text-slate-600 whitespace-nowrap">{row.inspector?.fullName || '-'}</td>
+                      <td className="py-3 px-2.5 text-slate-500 whitespace-nowrap">{formatTime(row.inspectionTime)}</td>
+                      <td className="py-3 px-2.5 whitespace-nowrap">
                         {row.issue ? (
                           <button
                             type="button"
@@ -183,7 +184,7 @@ export function InspectionsPage() {
                           <span className="text-slate-400">-</span>
                         )}
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
+                      <td className="py-3 px-2.5 whitespace-nowrap">
                         <button
                           type="button"
                           onClick={(e) => { e.stopPropagation(); setSelected(row); }}

@@ -5,6 +5,7 @@ import { getErrorMessage } from '@/lib/errors';
 import { hasPermission } from '@/lib/access';
 import { useAuthStore } from '@/stores/auth';
 import { buildCreateUserPayload } from '@/lib/users';
+import { SelectField } from '@/components/ui/SelectField';
 
 interface UserRow {
   id: number;
@@ -256,11 +257,12 @@ export function UsersPage() {
               <input required autoComplete="off" aria-label="工号或用户名" placeholder="工号 / 用户名" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
               <input required aria-label="姓名" placeholder="姓名" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
               <input required type="password" autoComplete="new-password" minLength={6} maxLength={128} aria-label="初始密码" placeholder="初始密码 (至少6位)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
-              <select aria-label="角色选择" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-                {assignableRoleOptions(currentUser?.role).map((role) => (
-                  <option key={role.value} value={role.value}>{role.label}</option>
-                ))}
-              </select>
+              <SelectField
+                ariaLabel="角色选择"
+                value={form.role}
+                onChange={(role) => setForm({ ...form, role })}
+                options={assignableRoleOptions(currentUser?.role)}
+              />
               {form.role !== 'SUPER_ADMIN' && (
                 <fieldset>
                   <legend className="text-slate-600 mb-1">所属厂区（至少选择 1 个）</legend>
@@ -340,11 +342,12 @@ export function UsersPage() {
               </div>
               <div>
                 <label htmlFor="edit-role" className="block text-slate-600 mb-1">主角色</label>
-                <select id="edit-role" value={editForm.role} onChange={(e) => setEditForm({ ...editForm, role: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-                  {assignableRoleOptions(currentUser?.role, editingUser.primaryRole).map((role) => (
-                    <option key={role.value} value={role.value}>{role.label}</option>
-                  ))}
-                </select>
+                <SelectField
+                  id="edit-role"
+                  value={editForm.role}
+                  onChange={(role) => setEditForm({ ...editForm, role })}
+                  options={assignableRoleOptions(currentUser?.role, editingUser.primaryRole)}
+                />
               </div>
               {editForm.role !== 'SUPER_ADMIN' && (
                 <fieldset>

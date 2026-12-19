@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { hasPermission } from '@/lib/access';
 import { getErrorMessage } from '@/lib/errors';
 import { buildEquipmentCreatePayload, defaultEquipmentDates } from '@/lib/equipment';
+import { SelectField } from '@/components/ui/SelectField';
 
 interface EquipmentUpdateForm {
   name: string;
@@ -355,19 +356,21 @@ export function EquipmentsPage() {
             </button>
           )}
         </form>
-        <select
-          aria-label="按状态筛选器材"
+        <SelectField
+          variant="subtle"
+          ariaLabel="按状态筛选器材"
+          className="min-w-[116px]"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-slate-50 text-xs"
-        >
-          <option value="">全部状态</option>
-          <option value="NORMAL">正常</option>
-          <option value="ABNORMAL">异常</option>
-          <option value="NEAR_EXPIRY">临期</option>
-          <option value="EXPIRED">已到期</option>
-          <option value="SCRAPPED">已报废</option>
-        </select>
+          onChange={setStatusFilter}
+          options={[
+            { value: '', label: '全部状态' },
+            { value: 'NORMAL', label: '正常' },
+            { value: 'ABNORMAL', label: '异常' },
+            { value: 'NEAR_EXPIRY', label: '临期' },
+            { value: 'EXPIRED', label: '已到期' },
+            { value: 'SCRAPPED', label: '已报废' },
+          ]}
+        />
         <button type="button" onClick={() => applySearch()} disabled={loading} className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium cursor-pointer disabled:opacity-60">
           查询
         </button>
@@ -548,25 +551,25 @@ export function EquipmentsPage() {
                 </div>
                 <div>
                   <label htmlFor="eq-type" className="block text-slate-600 mb-1">器材类型 *</label>
-                  <select id="eq-type" required value={form.typeId} onChange={(e) => setForm({ ...form, typeId: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-                    <option value="">请选择器材类型</option>
-                    {types.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
+                  <SelectField
+                    id="eq-type"
+                    required
+                    placeholder="请选择器材类型"
+                    value={form.typeId}
+                    onChange={(typeId) => setForm({ ...form, typeId })}
+                    options={types.map((t) => ({ value: String(t.id), label: t.name }))}
+                  />
                 </div>
                 <div>
                   <label htmlFor="eq-factory" className="block text-slate-600 mb-1">所属厂区 *</label>
-                  <select id="eq-factory" required value={form.factoryId} onChange={(e) => setForm({ ...form, factoryId: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-                    <option value="">请选择所属厂区</option>
-                    {factories.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name}
-                      </option>
-                    ))}
-                  </select>
+                  <SelectField
+                    id="eq-factory"
+                    required
+                    placeholder="请选择所属厂区"
+                    value={form.factoryId}
+                    onChange={(factoryId) => setForm({ ...form, factoryId })}
+                    options={factories.map((f) => ({ value: String(f.id), label: f.name }))}
+                  />
                 </div>
                 <div>
                   <label htmlFor="eq-location" className="block text-slate-600 mb-1">具体位置 *</label>
@@ -625,13 +628,18 @@ export function EquipmentsPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="edit-eq-status" className="block text-slate-600 mb-1">状态</label>
-                  <select id="edit-eq-status" value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value })} className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-200 bg-white">
-                    <option value="NORMAL">正常</option>
-                    <option value="ABNORMAL">异常</option>
-                    <option value="NEAR_EXPIRY">临期</option>
-                    <option value="EXPIRED">已到期</option>
-                    <option value="SCRAPPED">已报废</option>
-                  </select>
+                  <SelectField
+                    id="edit-eq-status"
+                    value={editForm.status}
+                    onChange={(status) => setEditForm({ ...editForm, status })}
+                    options={[
+                      { value: 'NORMAL', label: '正常' },
+                      { value: 'ABNORMAL', label: '异常' },
+                      { value: 'NEAR_EXPIRY', label: '临期' },
+                      { value: 'EXPIRED', label: '已到期' },
+                      { value: 'SCRAPPED', label: '已报废' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label htmlFor="edit-eq-expiry" className="block text-slate-600 mb-1">有效截止日</label>
