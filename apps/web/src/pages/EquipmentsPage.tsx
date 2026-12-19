@@ -71,7 +71,7 @@ export function EquipmentsPage() {
   const [selected, setSelected] = useState<EquipmentRow | null>(null);
   const [qrMap, setQrMap] = useState<Record<string, { qrContent: string; dataUrl: string }>>({});
   const [showModal, setShowModal] = useState(false);
-  const [modalError, setModalError] = useState('');
+  const [modalError, setModalError] = useState<{ message: string; field?: 'typeId' | 'factoryId' } | null>(null);
   const [editing, setEditing] = useState<EquipmentRow | null>(null);
   const [editForm, setEditForm] = useState({ name: '', locationText: '', specifications: '', status: 'NORMAL', expiryDate: '' });
   const [editError, setEditError] = useState('');
@@ -169,26 +169,27 @@ export function EquipmentsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setModalError('');
+    setModalError(null);
     setError('');
     setMsg('');
     let payload: ReturnType<typeof buildEquipmentCreatePayload>;
     try {
       payload = buildEquipmentCreatePayload(form);
     } catch (validationErr) {
-      setModalError(getErrorMessage(validationErr, '请检查填写内容'));
+      const field = !form.typeId ? 'typeId' : !form.factoryId ? 'factoryId' : undefined;
+      setModalError({ message: validationErr instanceof Error ? validationErr.message : '请检查填写内容', field });
+      if (field) document.getElementById(field === 'typeId' ? 'eq-type' : 'eq-factory')?.focus();
       return;
     }
     setCreating(true);
     try {
       await api.post('/api/equipments', payload);
       setShowModal(false);
-      setModalError('');
       setForm({ ...emptyForm, typeId: payload.typeId ? String(payload.typeId) : '', factoryId: payload.factoryId ? String(payload.factoryId) : '' });
       setMsg('器材新增成功');
       load();
     } catch (err) {
-      setModalError(getErrorMessage(err, '新增失败，请重试'));
+      setModalError({ message: getErrorMessage(err, '新增失败，请重试') });
     } finally {
       setCreating(false);
     }
@@ -326,7 +327,7 @@ export function EquipmentsPage() {
             {exporting ? '导出中...' : 'Excel 导出'}
           </button>
           {canWrite && <button
-            onClick={() => { setModalError(''); setShowModal(true); }}
+            onClick={() => { setModalError(null); setShowModal(true); }}
             className="h-9 px-3 rounded-lg fp-primary-bg text-white text-xs font-medium hover:opacity-95 cursor-pointer"
           >
             + 新增器材
@@ -554,9 +555,14 @@ export function EquipmentsPage() {
                   <SelectField
                     id="eq-type"
                     required
+                    invalid={modalError?.field === 'typeId'}
+                    describedBy={modalError?.field === 'typeId' ? 'eq-create-error' : undefined}
                     placeholder="请选择器材类型"
                     value={form.typeId}
-                    onChange={(typeId) => setForm({ ...form, typeId })}
+                    onChange={(typeId) => {
+                      setForm({ ...form, typeId });
+                      if (modalError?.field === 'typeId') setModalError(null);
+                    }}
                     options={types.map((t) => ({ value: String(t.id), label: t.name }))}
                   />
                 </div>
@@ -565,9 +571,14 @@ export function EquipmentsPage() {
                   <SelectField
                     id="eq-factory"
                     required
+                    invalid={modalError?.field === 'factoryId'}
+                    describedBy={modalError?.field === 'factoryId' ? 'eq-create-error' : undefined}
                     placeholder="请选择所属厂区"
                     value={form.factoryId}
-                    onChange={(factoryId) => setForm({ ...form, factoryId })}
+                    onChange={(factoryId) => {
+                      setForm({ ...form, factoryId });
+                      if (modalError?.field === 'factoryId') setModalError(null);
+                    }}
                     options={factories.map((f) => ({ value: String(f.id), label: f.name }))}
                   />
                 </div>
@@ -588,7 +599,7 @@ export function EquipmentsPage() {
                   <input id="eq-expiry" type="date" required value={form.expiryDate} onChange={(e) => setForm({ ...form, expiryDate: e.target.value })} className="w-full h-9 px-3 rounded-lg border border-slate-200" />
                 </div>
               </div>
-              {modalError && <div role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{modalError}</div>}
+              {modalError && <div id="eq-create-error" role="alert" className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{modalError.message}</div>}
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowModal(false)} className="h-9 px-4 rounded-lg border border-slate-300 text-slate-600 cursor-pointer">
                   取消

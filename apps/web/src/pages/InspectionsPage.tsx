@@ -131,7 +131,7 @@ export function InspectionsPage() {
         <div className="xl:col-span-8 bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] text-left text-xs">
-              <thead>
+              <thead className="whitespace-nowrap">
                 <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
                   <th className="py-3 px-2.5 text-left">器材编号 / 位置</th>
                   <th className="py-3 px-2.5 text-left">点检结果</th>
@@ -156,8 +156,8 @@ export function InspectionsPage() {
                       className={`cursor-pointer ${isSel ? 'bg-blue-50/70' : 'hover:bg-slate-50'}`}
                     >
                       <td className="py-3 px-2.5">
-                        <div className="font-mono font-bold text-slate-900 whitespace-nowrap">{row.equipment?.code || '-'}</div>
-                        <div className="text-[11px] text-slate-500">{row.equipment?.name || '-'} · {row.equipment?.locationText || '-'}</div>
+                        <div className="font-mono font-bold text-slate-900 [overflow-wrap:anywhere]">{row.equipment?.code || '-'}</div>
+                        <div className="text-[11px] text-slate-500 [overflow-wrap:anywhere]">{row.equipment?.name || '-'} · {row.equipment?.locationText || '-'}</div>
                       </td>
                       <td className="py-3 px-2.5">
                         <span
@@ -169,9 +169,9 @@ export function InspectionsPage() {
                         </span>
                       </td>
                       <td className="py-3 px-2.5 text-slate-600 whitespace-nowrap">{SOURCE_LABEL[row.source] || row.source}</td>
-                      <td className="py-3 px-2.5 text-slate-600 whitespace-nowrap">{row.inspector?.fullName || '-'}</td>
-                      <td className="py-3 px-2.5 text-slate-500 whitespace-nowrap">{formatTime(row.inspectionTime)}</td>
-                      <td className="py-3 px-2.5 whitespace-nowrap">
+                      <td className="py-3 px-2.5 text-slate-600 [overflow-wrap:anywhere]">{row.inspector?.fullName || '-'}</td>
+                      <td className="py-3 px-2.5 text-slate-500">{formatTime(row.inspectionTime)}</td>
+                      <td className="py-3 px-2.5 [overflow-wrap:anywhere]">
                         {row.issue ? (
                           <button
                             type="button"
@@ -227,8 +227,8 @@ export function InspectionsPage() {
           ) : (
             <div className="space-y-3 text-xs">
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <div className="font-mono font-bold text-slate-900">{activeDetail.equipment?.code}</div>
-                <div className="text-slate-700">{activeDetail.equipment?.name} · {activeDetail.equipment?.locationText}</div>
+                <div className="font-mono font-bold text-slate-900 [overflow-wrap:anywhere]">{activeDetail.equipment?.code}</div>
+                <div className="text-slate-700 [overflow-wrap:anywhere]">{activeDetail.equipment?.name} · {activeDetail.equipment?.locationText}</div>
                 <div className="text-[11px] text-slate-500">
                   点检人：{activeDetail.inspector?.fullName || '-'} · 来源：{SOURCE_LABEL[activeDetail.source] || activeDetail.source}
                 </div>

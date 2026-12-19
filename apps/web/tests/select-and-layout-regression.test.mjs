@@ -27,21 +27,21 @@ test('业务页面全部改用了自定义 SelectField，不再残留原生 sele
   }
 });
 
-test('移动端隐患页将快速上报按钮与状态 Tab 分离，避免 390px 横向溢出', () => {
+test('移动端隐患页使用独立的快速上报按钮与状态 Tab 结构', () => {
   const page = readSource('src/pages/IssuesPage.tsx');
   assert.match(page, /\{!isMobile && canRectify && \(/);
   assert.match(page, /\{isMobile && canRectify && \(/);
   assert.match(page, /isMobile \? 'gap-3 justify-between h-12 overflow-x-auto overflow-y-hidden' : 'gap-5 h-12 overflow-x-auto overflow-y-hidden'/);
 });
 
-test('点检记录表收拢为 7 列且缩小最小宽度，桌面端无多余横向滚动条', () => {
+test('点检记录表保持 7 列及 560px 最小宽度配置', () => {
   const page = readSource('src/pages/InspectionsPage.tsx');
   assert.match(page, /min-w-\[560px\]/);
   assert.doesNotMatch(page, /min-w-\[760px\]/);
   assert.match(page, /colSpan=\{7\}/);
 });
 
-test('SelectField 渲染 combobox、点击展开 listbox、点击选项回传值并关闭', async () => {
+test('SelectField 鼠标、键盘和受控值交互', async (t) => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
   const globals = {
     window: dom.window,
@@ -68,24 +68,6 @@ test('SelectField 渲染 combobox、点击展开 listbox、点击选项回传值
     appType: 'custom',
     server: { middlewareMode: true, hmr: false },
     optimizeDeps: { noDiscovery: true },
-    plugins: [{
-      name: 'test-router-stub',
-      enforce: 'pre',
-      resolveId(id) {
-        if (id === 'react-router-dom') return '\0test-router-stub';
-        return null;
-      },
-      load(id) {
-        if (id !== '\0test-router-stub') return null;
-        return `
-          import React from 'react';
-          export const useLocation = () => ({ pathname: '/', search: '', hash: '', state: null, key: 'test' });
-          export const useNavigate = () => () => undefined;
-          export const useSearchParams = () => [new URLSearchParams(), () => undefined];
-          export const Link = ({ children, ...props }) => React.createElement('a', props, children);
-        `;
-      },
-    }],
   });
 
   try {
@@ -94,59 +76,83 @@ test('SelectField 渲染 combobox、点击展开 listbox、点击选项回传值
     document.body.appendChild(container);
     const rootNode = createRoot(container);
 
-    let selected = 'A';
-    const onChange = (next) => {
-      selected = next;
-      rootNode.render(React.createElement(SelectField, {
-        ariaLabel: '测试下拉',
-        value: selected,
-        onChange,
-        options: [
-          { value: 'A', label: '选项 A' },
-          { value: 'B', label: '选项 B' },
-        ],
-      }));
-    };
-
-    await act(async () => {
-      rootNode.render(React.createElement(SelectField, {
-        ariaLabel: '测试下拉',
-        value: selected,
-        onChange,
-        options: [
-          { value: 'A', label: '选项 A' },
-          { value: 'B', label: '选项 B' },
-        ],
-      }));
+    const options = [
+      { value: 'A', label: '甲厂区' },
+      { value: 'B', label: '乙厂区' },
+      { value: 'C', label: '丙厂区' },
+    ];
+    let changes = [];
+    const render = (value, props = {}) => act(() => {
+      rootNode.render(React.createElement(React.Fragment, null,
+        React.createElement(SelectField, { ariaLabel: '厂区', value, options, onChange: (next) => changes.push(next), ...props }),
+        React.createElement('button', { type: 'button' }, '下一字段'),
+      ));
     });
+    const trigger = () => container.querySelector('[role="combobox"]');
+    const listbox = () => container.querySelector('[role="listbox"]');
+    const press = (key) => act(() => trigger().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+    const click = (node) => act(() => node.click());
+    const active = () => document.getElementById(trigger().getAttribute('aria-activedescendant'));
 
-    const trigger = container.querySelector('[role="combobox"]');
-    assert.ok(trigger, '应渲染 combobox 触发器');
-    assert.equal(trigger.textContent, '选项 A');
-    assert.equal(container.querySelector('[role="listbox"]'), null);
+    try {
+      await t.test('点击选项提交，并保持焦点在触发器', async () => {
+        changes = [];
+        await render('A');
+        assert.equal(trigger().textContent, '甲厂区');
+        await click(trigger());
+        const entries = [...listbox().querySelectorAll('[role="option"]')];
+        assert.equal(entries.length, 3);
+        assert.equal(entries[0].getAttribute('aria-selected'), 'true');
+        await click(entries[1]);
+        assert.deepEqual(changes, ['B']);
+        assert.equal(listbox(), null);
+        assert.ok(document.activeElement === trigger(), '选项被点击后应保留触发器焦点');
+      });
 
-    await act(async () => {
-      trigger.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-    });
+      await t.test('方向键公布活动选项；Escape 取消，Enter 确认', async () => {
+        changes = [];
+        await render('A');
+        await press('ArrowDown');
+        assert.ok(document.getElementById(trigger().getAttribute('aria-controls')) === listbox(), '触发器应关联展开的选项列表');
+        await press('ArrowDown');
+        assert.equal(active()?.textContent, '乙厂区');
+        assert.equal(active().getAttribute('aria-selected'), 'false');
+        await press('Escape');
+        assert.equal(listbox(), null);
+        assert.deepEqual(changes, []);
+        await press(' ');
+        await press('End');
+        assert.equal(active()?.textContent, '丙厂区');
+        await press('Home');
+        assert.equal(active()?.textContent, '甲厂区');
+        await press('乙');
+        await press('Enter');
+        assert.deepEqual(changes, ['B']);
+        assert.equal(listbox(), null);
+      });
 
-    const listbox = container.querySelector('[role="listbox"]');
-    assert.ok(listbox, '点击后应展开 listbox');
-    const options = [...listbox.querySelectorAll('[role="option"]')];
-    assert.equal(options.length, 2);
-    assert.equal(options[0].getAttribute('aria-selected'), 'true');
+      await t.test('Tab 不进入选项，焦点移出会关闭弹层', async () => {
+        await render('A');
+        await click(trigger());
+        const tabbable = [...listbox().querySelectorAll('button, [tabindex]')].filter((node) => node.tabIndex >= 0);
+        assert.equal(tabbable.length, 0);
+        await act(() => container.lastElementChild.focus());
+        assert.equal(trigger().getAttribute('aria-expanded'), 'false');
+      });
 
-    const optionB = options[1].querySelector('button');
-    await act(async () => {
-      optionB.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-    });
-
-    assert.equal(selected, 'B');
-    assert.equal(container.querySelector('[role="listbox"]'), null);
-
-    await act(async () => {
-      rootNode.unmount();
-    });
-    container.remove();
+      await t.test('展开时外部更新所选值，Enter 不会提交旧选项', async () => {
+        changes = [];
+        await render('A');
+        await press('ArrowDown');
+        await render('C');
+        await press('Enter');
+        assert.deepEqual(changes, ['C']);
+        assert.equal(trigger().textContent, '丙厂区');
+      });
+    } finally {
+      await act(() => rootNode.unmount());
+      container.remove();
+    }
   } finally {
     await server.close();
     dom.window.close();
